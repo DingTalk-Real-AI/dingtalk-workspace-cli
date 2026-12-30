@@ -14,6 +14,8 @@
 package auth
 
 import (
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -154,6 +156,35 @@ func DeviceBaseURLForLoginRegion(region LoginRegion) string {
 		return InternationalDeviceBaseURL
 	}
 	return DefaultDeviceBaseURL
+}
+
+// DingTalkURLForLoginRegion moves a DingTalk URL onto the login region's site,
+// keeping environment, port and path. Other hosts are returned untouched.
+func DingTalkURLForLoginRegion(raw string, region LoginRegion) string {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return raw
+	}
+	host := strings.ToLower(parsed.Hostname())
+	fromSuffix, toSuffix := ".dingtalk.io", ".dingtalk.com"
+	if region.IsInternational() {
+		fromSuffix, toSuffix = toSuffix, fromSuffix
+	}
+	bareFrom := strings.TrimPrefix(fromSuffix, ".")
+	if host != bareFrom && !strings.HasSuffix(host, fromSuffix) {
+		return raw
+	}
+	if host == bareFrom {
+		host = strings.TrimPrefix(toSuffix, ".")
+	} else {
+		host = strings.TrimSuffix(host, fromSuffix) + toSuffix
+	}
+	if port := parsed.Port(); port != "" {
+		parsed.Host = net.JoinHostPort(host, port)
+	} else {
+		parsed.Host = host
+	}
+	return parsed.String()
 }
 
 func MCPBaseURLForLoginRegion(region LoginRegion) string {

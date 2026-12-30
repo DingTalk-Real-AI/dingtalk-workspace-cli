@@ -77,6 +77,13 @@ test:
 
 test-plan:
 	@./scripts/ci/test-packages.sh verify
+	@base="$(BASE_REF)"; \
+	if [ -z "$$base" ]; then base="$$(git merge-base HEAD origin/main 2>/dev/null)"; fi; \
+	if [ -z "$$base" ]; then \
+		echo "Cannot determine the translation diff base. Fetch origin/main or set BASE_REF=<ref>." >&2; exit 1; \
+	else \
+		DWS_I18N_BASE="$$base" $(GO) test -count=1 ./internal/i18n -run '^(TestInternationalCLI|TestGateRules)$$'; \
+	fi
 
 test-auth-legacy-compat:
 	@mkdir -p "$(POLICY_GOTMPDIR)"

@@ -34,7 +34,9 @@ dws dev app robot submit --name <智能体名> --robot-name <机器人名> --des
 dws dev app robot result --task-id <submit返回的taskId> --format json
 ```
 
-正式 submit 后按返回的 `intervalSeconds` 轮询同一个 taskId，直到 `SUCCESS`、`APPROVAL_REQUIRED`、失败或过期；不要重复创建新任务。只有结果返回明确 `unifiedAppId`，才能继续 get/enable、版本发布和最终删除。没有 ID 时报告建号终态及阻塞，禁止猜应用。
+正式 submit 后按返回的 `intervalSeconds` 轮询同一个 taskId，直到 `SUCCESS`、`APPROVAL_REQUIRED`、失败或过期；不要重复创建新任务。
+- `SUCCESS` 表示免审建号且初始版本已发布生效（`outcome=success`、`overallComplete=true`、`publicUseReady=true`），无需再次创建或发布版本；后续执行 get/enable/delete 仍需结果返回明确的 `unifiedAppId`。
+- `APPROVAL_REQUIRED` 表示已建号但初始版本处于 `INIT` 待审批发布：同时返回 `unifiedAppId` 与 `versionId` 时跳过 `version create`，直接按 `check-approval → publish → status` 提审；缺少 `unifiedAppId` 时报告建号终态及 `BLOCKED_BY_MISSING_UNIFIED_APP_ID` 阻塞，禁止猜应用。
 
 ## 完成门禁
 

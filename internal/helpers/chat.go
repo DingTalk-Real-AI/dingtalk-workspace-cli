@@ -25,6 +25,8 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/i18n"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/localio"
 	messagecrypto "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/msgcrypto/message"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/chatmsg"
@@ -691,6 +693,49 @@ func projectChatMessageItem(item map[string]any, context map[string]any) map[str
 		projected["content"] = value
 	}
 	return projected
+}
+
+// ReadChatMessageContent expands explicit single-line @paths and bare text filenames.
+// A local file with the same name must never change an ordinary mention.
+func ReadChatMessageContent(raw string) (string, error) {
+	path, ok := strings.CutPrefix(raw, "@")
+	if !ok || strings.ContainsAny(path, "\r\n") || strings.Contains(path, "://") {
+		return raw, nil
+	}
+	// Recognize both path syntaxes before treating whitespace as part of a mention.
+	trimmed := strings.TrimSpace(path)
+	slashed := strings.ReplaceAll(trimmed, `\`, "/")
+	rooted := strings.HasPrefix(slashed, "/") || markdownWindowsDrivePath(slashed)
+	parent := strings.HasPrefix(slashed, "../")
+	explicit := rooted || parent || strings.HasPrefix(slashed, "./") || strings.HasPrefix(slashed, "~/")
+	if explicit && path != trimmed {
+		return "", apperrors.NewValidation(i18n.T("--content @文件路径首尾不能含空白"))
+	}
+	if !explicit && strings.IndexFunc(path, unicode.IsSpace) >= 0 {
+		return raw, nil
+	}
+	if !strings.ContainsAny(path, `/\`) {
+		switch strings.ToLower(filepath.Ext(path)) {
+		case ".md", ".markdown", ".txt", ".text", ".json", ".csv", ".tsv", ".log", ".html", ".xml", ".yaml", ".yml":
+			// A bare text filename is explicit even when the file is missing.
+		default:
+			return raw, nil
+		}
+	}
+	if rooted || parent || filepath.VolumeName(path) != "" {
+		return "", apperrors.NewValidation(i18n.T("--content @文件只接受工作目录内的相对路径"))
+	}
+	if strings.HasPrefix(path, `.\`) || strings.HasPrefix(path, `~\`) {
+		raw = "@" + slashed
+	}
+	text, err := localio.ReadTextInput(raw, nil, 0)
+	if err != nil {
+		return "", apperrors.NewValidation(i18n.Tf("--content 文件不存在、不可读或路径受限（%s）", err))
+	}
+	if strings.TrimSpace(text) == "" {
+		return "", apperrors.NewValidation("--content: " + i18n.T("文件为空"))
+	}
+	return text, nil
 }
 
 func sendPersonalMessageForCommand(cmd *cobra.Command, params map[string]any) error {
@@ -4690,7 +4735,17 @@ func newChatCommand() *cobra.Command {
 			}
 
 			// ── 文本/Markdown 消息 ──
-			text := flagOrFallback(cmd, "text", "content", "body", "message", "markdown")
+			text := flagOrFallback(cmd, "text", "content")
+			// Thread send/reply share this RunE but keep their literal inputs.
+			if text != "" && cmd.Parent() == chatMessageCmd {
+				text, err = ReadChatMessageContent(text)
+				if err != nil {
+					return err
+				}
+			}
+			if text == "" {
+				text = flagOrFallback(cmd, "body", "message", "markdown")
+			}
 			if text == "" && len(args) > 0 {
 				text = args[0]
 			}
@@ -6199,7 +6254,7 @@ chat message edit 或 chat message recall 的 --message-id 和 --conversation-id
 	chatMessageSendCmd.Flags().String("title", "", "消息标题，显示在消息列表（可选，未指定时使用消息内容）")
 	corecmd.RegisterFlags(chatMessageSendCmd, []corecmd.FlagSpec{{
 		Name:    "content",
-		Usage:   "消息内容（可含 ![说明](./image.png) 行内本地图文；换行/特殊字符建议使用此 flag）",
+		Usage:   i18n.T("消息内容（可含 ![说明](./image.png) 行内本地图文，换行或特殊字符建议使用此参数）。用 @./path 或 @file.md 读取工作目录内的文本正文（非附件），含空格请写 '@./文件 名.md'。"),
 		Aliases: []string{"text"},
 	}})
 	for _, alias := range []string{"body", "message", "markdown"} {

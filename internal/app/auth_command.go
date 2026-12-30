@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"math"
@@ -490,17 +491,17 @@ func selectLoginRecommendScopeMode() (pat.LoginRecommendScopeMode, error) {
 	form := huh.NewForm(
 		huh.NewGroup(
 			huh.NewSelect[pat.LoginRecommendScopeMode]().
-				Title("选择授权范围").
-				Description("空格选择 回车确认").
+				Title(i18n.T("选择授权范围")).
+				Description(i18n.T("空格选择 回车确认")).
 				Options(
-					huh.NewOption("推荐授权", pat.LoginRecommendScopeRecommended),
-					huh.NewOption("全部授权", pat.LoginRecommendScopeAll),
+					huh.NewOption(i18n.T("推荐授权"), pat.LoginRecommendScopeRecommended),
+					huh.NewOption(i18n.T("全部授权"), pat.LoginRecommendScopeAll),
 				).
 				Value(&choice),
 		),
 	).WithTheme(authLoginHuhTheme())
 	if err := authRunForm(form); err != nil {
-		return "", fmt.Errorf("授权范围选择中止: %w", err)
+		return "", fmt.Errorf("%s: %w", i18n.T("授权范围选择中止"), err)
 	}
 	return choice, nil
 }
@@ -1108,8 +1109,8 @@ func selectLoginRecommendProducts(products []pat.LoginRecommendProduct) ([]strin
 	form := huh.NewForm(
 		huh.NewGroup(
 			huh.NewMultiSelect[string]().
-				Title("选择要授权的业务域").
-				Description("空格选择 回车确认").
+				Title(i18n.T("选择要授权的业务域")).
+				Description(i18n.T("空格选择 回车确认")).
 				Options(options...).
 				Height(height).
 				Value(&selected).
@@ -1117,14 +1118,14 @@ func selectLoginRecommendProducts(products []pat.LoginRecommendProduct) ([]strin
 		),
 	).WithTheme(authLoginHuhTheme())
 	if err := authRunForm(form); err != nil {
-		return nil, fmt.Errorf("授权业务域选择中止: %w", err)
+		return nil, fmt.Errorf("%s: %w", i18n.T("授权业务域选择中止"), err)
 	}
 	return selected, nil
 }
 
 func authLoginProductsNonEmpty(values []string) error {
 	if len(values) == 0 {
-		return fmt.Errorf("至少选择一个授权业务域")
+		return stderrors.New(i18n.T("至少选择一个授权业务域"))
 	}
 	return nil
 }

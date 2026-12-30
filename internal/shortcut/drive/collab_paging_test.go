@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
@@ -40,8 +41,8 @@ func TestCrossPlatformCoverageCollabDrive(t *testing.T) {
 	if runDriveCoverage(t, SearchDocs, c, "--query", "x", "--limit", "0") == nil {
 		t.Fatal("an explicit zero must not be treated as an omitted limit")
 	}
-	if runDriveCoverage(t, SearchDocs, c, "--query", "x", "--limit", "31") == nil {
-		t.Fatal("bad limit")
+	if runDriveCoverage(t, SearchDocs, c, "--query", "x", "--page-all", "--limit", "31") == nil {
+		t.Fatal("bad page size")
 	}
 	if runDriveCoverage(t, SearchDocs, c, "--query", "x", "--page-limit", "2") == nil {
 		t.Fatal("unpaired limit")
@@ -51,6 +52,100 @@ func TestCrossPlatformCoverageCollabDrive(t *testing.T) {
 	cmd.SetArgs([]string{"--query", "x"})
 	if err := corecmd.ExecuteForTest(cmd); apperrors.ExitCode(err) != 2 {
 		t.Fatal(err)
+	}
+}
+
+func TestCrossPlatformCoverageDriveTotalLimit(t *testing.T) {
+	for _, tc := range []struct {
+		cmd                    shortcut.Shortcut
+		tool, key, size, token string
+		max                    int
+		args                   []string
+	}{
+		{List, "list_files", "files", "maxResults", "nextToken", 50, []string{"--folder", "root"}},
+		{SearchDocs, "search_documents", "docs", "pageSize", "pageToken", 30, []string{"--query", "方案"}},
+	} {
+		t.Run(tc.cmd.Command, func(t *testing.T) {
+			page := func(start, count int, next string) string {
+				rows := make([]map[string]string, count)
+				for i := range rows {
+					rows[i] = map[string]string{"nodeId": fmt.Sprint(start + i)}
+				}
+				return driveJSON(map[string]any{"success": true, tc.key: rows, "hasMore": next != "", "nextCursor": next})
+			}
+			for _, flags := range [][]string{{"--limit", "0"}, {"--limit", "-1"}, {"--limit", "501"}, {"--limit", "60", "--page-all"}, {"--limit", "60", "--page-limit", "2"}} {
+				c := &driveCoverageCaller{}
+				err := runDriveCoverage(t, tc.cmd, c, append(tc.args, flags...)...)
+				if err == nil || len(c.calls) != 0 {
+					t.Fatalf("accepted %v: %v, calls=%v", flags, err, c.calls)
+				}
+			}
+			args := append(tc.args, "--limit", "60", "--cursor", "first")
+			first := page(0, tc.max, "p2")
+			// A repeated item can push the 60th unique result into a third page.
+			pages := []string{first, page(tc.max-1, tc.max, "p3")}
+			if tc.max == 30 {
+				pages = append(pages, page(59, tc.max, "p4"))
+			}
+			sparse := make([]string, driveLimitPages)
+			for i := range sparse {
+				sparse[i] = page(i, 1, fmt.Sprintf("p%d", i+2))
+			}
+			for _, test := range []struct {
+				name       string
+				pages      []string
+				count      int
+				stop, next string
+			}{
+				{"within page", pages, 60, "max_items", ""},
+				{"within last page", []string{first, page(tc.max, 59-tc.max, "p3"), page(59, 2, "")}, 60, "max_items", ""},
+				{"short result", []string{first, page(tc.max, 2, "")}, tc.max + 2, "complete", ""},
+				{"page boundary", []string{first, page(tc.max, 60-tc.max, "safe")}, 60, "max_items", "safe"},
+				{"exhausted", []string{first, page(tc.max, 60-tc.max, "")}, 60, "complete", ""},
+				{"budget", sparse, driveLimitPages, "page_limit", "p21"},
+			} {
+				t.Run(test.name, func(t *testing.T) {
+					c := &driveCoverageCaller{responses: map[string][]string{tc.tool: test.pages}}
+					raw, err := runDriveCoverageRaw(t, tc.cmd, c, args...)
+					if err != nil || len(c.calls) != len(test.pages) {
+						t.Fatalf("calls=%d err=%v", len(c.calls), err)
+					}
+					for i, call := range c.calls {
+						cursor := fmt.Sprintf("p%d", i+1)
+						if i == 0 {
+							cursor = "first"
+						}
+						if call.args[tc.size] != tc.max || call.args[tc.token] != cursor || call.args["parentId"] != nil || (tc.key == "docs" && call.args["keyword"] != "方案") {
+							t.Fatalf("page %d: %v", i+1, call.args)
+						}
+					}
+					var out struct{ Data map[string]any }
+					if err := json.Unmarshal([]byte(raw), &out); err != nil {
+						t.Fatal(err)
+					}
+					d := out.Data
+					rows, _ := d[tc.key].([]any)
+					next, _ := d["nextCursor"].(string)
+					if len(rows) != test.count || d["count"] != float64(test.count) || d["complete"] != (test.stop == "complete") || d["hasMore"] != (test.stop != "complete") || d["stopReason"] != test.stop || next != test.next {
+						t.Fatalf("wrong page result: %v", d)
+					}
+					if test.stop == "max_items" && next == "" && (!strings.Contains(fmt.Sprint(d["warnings"]), "--page-all") || strings.Contains(raw, "nextToken")) {
+						t.Fatalf("unsafe continuation: %s", raw)
+					}
+					for i, row := range rows {
+						if row.(map[string]any)["nodeId"] != fmt.Sprint(i) {
+							t.Fatalf("item %d: %v", i, row)
+						}
+					}
+				})
+			}
+			c := &driveCoverageCaller{responses: map[string][]string{tc.tool: {first, "__ERROR__"}}}
+			err := runDriveCoverage(t, tc.cmd, c, args...)
+			var failure *helpers.PagedReadFailure
+			if !errors.As(err, &failure) || failure.PartialResult["complete"] != false || failure.PartialResult["retryCursor"] != "p2" || failure.PartialResult["count"] != tc.max {
+				t.Fatalf("missing partial result: %v, %v", failure, err)
+			}
+		})
 	}
 }
 

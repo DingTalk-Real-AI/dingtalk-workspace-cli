@@ -87,6 +87,11 @@ func parseRecordObjects(raw string, requireRecordID bool) ([]map[string]any, err
 		}
 		out = append(out, record)
 	}
+	if !requireRecordID {
+		if err := aitableprotocol.ValidateCreateRows(list, true); err != nil {
+			return nil, apperrors.NewValidation(err.Error())
+		}
+	}
 	return out, nil
 }
 

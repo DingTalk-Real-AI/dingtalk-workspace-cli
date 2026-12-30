@@ -40,6 +40,8 @@ const (
 	CodeMCPServerError     = "MCP_SERVER_ERROR"
 	CodeMCPToolError       = "MCP_TOOL_ERROR"
 	CodeUnclassified       = "UNCLASSIFIED"
+
+	CodeEmbeddedSheetNotAddressable = "EMBEDDED_SHEET_NOT_ADDRESSABLE"
 )
 
 // CLIError is a user-friendly error with code, suggestion, and exit code.
@@ -82,6 +84,8 @@ func (e *CLIError) ExitCode() int {
 	case CodeNetworkTimeout, CodeNetworkUnreachable:
 		return ExitAPI
 	case CodeResourceNotFound, CodeTableNotFound, CodeSheetNotFound, CodeFieldNotFound, CodeRecordNotFound:
+		return ExitAPI
+	case CodeEmbeddedSheetNotAddressable:
 		return ExitAPI
 	case CodeLockTimeout, CodeUnclassified:
 		return ExitInternal

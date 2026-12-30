@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-12-02T17:07:44.014096",
-  "count": 502,
+  "generated_at": "2026-12-16T11:26:54.228991",
+  "count": 503,
   "results": [
     {
       "suite": "semantic",
@@ -3320,6 +3320,16 @@
       "status": "reviewed_available",
       "disposition": "semantic_adapter",
       "semantic_delta": "严格验证非空网页配置对象，并要求读回 unifiedAppId 与请求精确一致。",
+      "availability": "available"
+    },
+    {
+      "suite": "semantic",
+      "service": "ding",
+      "command": "+confirm",
+      "risk": "write",
+      "status": "reviewed_available",
+      "disposition": "semantic_adapter",
+      "semantic_delta": "以登录身份按稳定 openDingId 确认收到 DING：严格验证 success 业务状态并透出服务端错误码（PARAM_ERROR/FORBIDDEN 等），重复确认幂等成功且确认人数只计一次；操作者身份由已认证上下文注入、调用方不可指定，--dry-run 仅输出预览不发起确认。",
       "availability": "available"
     },
     {

@@ -13,11 +13,14 @@ profile="$1"
 coverpkg="$2"
 timeout="$3"
 shift 3
+# A failed batch must not leave a previous invocation's complete profile usable.
+rm -f "$profile"
 tools_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 scratch_root="${RUNNER_TEMP:-${TMPDIR:-${GOTMPDIR:-.}}}"
 scratch_root="$(CDPATH= cd -- "$scratch_root" && pwd -P)"
 scratch="$(mktemp -d "$scratch_root/dws-platform-tests.XXXXXX")"
 scratch="$(CDPATH= cd -- "$scratch" && pwd -P)"
+mkdir -p "$scratch/gocover"
 goexe=""
 cleanup() {
 	_rc=$?
@@ -70,20 +73,26 @@ run_batched_coverage() {
 	shift 3
 	# Discover on this OS, then include every selected top-level test exactly
 	# once. Exact anchors also avoid accidentally rerunning prefix neighbours.
+	batch_binary=""
 	if [ "$goexe" = ".exe" ]; then
+		# Reuse the instrumented binary like app below. Windows may still
+		# hold the EXE when go test tries to unlink it after a passing batch.
 		batch_dir="$(go list -f '{{.Dir}}' "$batch_package")"
-		list_binary="$scratch/$batch_name-list.test$goexe"
+		batch_binary="$scratch/$batch_name.test$goexe"
 		compile_rc=0
-		go test -c -o "$list_binary" "$batch_package" >"$scratch/$batch_name-compile.out" || compile_rc=$?
+		go test -c -o "$batch_binary" -coverpkg="$coverpkg" -covermode=atomic "$batch_package" \
+			>"$scratch/$batch_name-compile.out" || compile_rc=$?
 		if [ "$compile_rc" -ne 0 ]; then
 			if [ -s "$scratch/$batch_name-compile.out" ]; then
 				cat "$scratch/$batch_name-compile.out" >&2
 			fi
 			return "$compile_rc"
 		fi
-		if [ -f "$list_binary" ]; then
-			(cd "$batch_dir" && "$list_binary" "-test.list=$pattern") </dev/null > "$scratch/$batch_name.list"
+		if [ -f "$batch_binary" ]; then
+			coverage_dir="$(cygpath -am "$scratch")"
+			(cd "$batch_dir" && GOCOVERDIR="$coverage_dir/gocover" "$batch_binary" "-test.list=$pattern") </dev/null > "$scratch/$batch_name.list"
 		else
+			batch_binary=""
 			: > "$scratch/$batch_name.list"
 		fi
 	else
@@ -102,8 +111,14 @@ run_batched_coverage() {
 	while IFS= read -r batch_pattern; do
 		batch=$((batch + 1))
 		printf 'native %s coverage batch %s: %s\n' "$batch_name" "$batch" "$batch_pattern"
-		go test -count=1 -timeout="$timeout" -run "$batch_pattern" \
-			-coverpkg="$coverpkg" -coverprofile="$scratch/$batch_name-$batch.txt" -covermode=atomic "$@" "$batch_package"
+		if [ -n "$batch_binary" ]; then
+			(cd "$batch_dir" && GOCOVERDIR="$coverage_dir/gocover" "$batch_binary" -test.v -test.count=1 "-test.timeout=$timeout" \
+				-test.paniconexit0 "-test.run=$batch_pattern" "-test.coverprofile=$coverage_dir/$batch_name-$batch.txt") </dev/null
+			test -s "$scratch/$batch_name-$batch.txt"
+		else
+			go test -count=1 -timeout="$timeout" -run "$batch_pattern" \
+				-coverpkg="$coverpkg" -coverprofile="$scratch/$batch_name-$batch.txt" -covermode=atomic "$@" "$batch_package"
+		fi
 	done < "$scratch/$batch_name.batches"
 }
 
@@ -123,7 +138,7 @@ if [ -n "$app_package" ]; then
 		*.exe) coverage_dir="$(cygpath -am "$scratch")" ;;
 	esac
 	go test -c -coverpkg="$coverpkg" -covermode=atomic -o "$app_binary" "$app_package"
-	(cd "$app_dir" && "$app_binary" "-test.list=$pattern") </dev/null > "$scratch/list"
+	(cd "$app_dir" && GOCOVERDIR="$coverage_dir/gocover" "$app_binary" "-test.list=$pattern") </dev/null > "$scratch/list"
 
 	# Exact anchors keep every selected top-level test in just one batch.
 	awk '/^(TestAllShortcuts|TestCrossPlatformCoverage)/ {
@@ -141,7 +156,7 @@ if [ -n "$app_package" ]; then
 		printf 'native app coverage batch %s: %s\n' "$batch" "$batch_pattern"
 		# Match go test's flag formatting and empty stdin. The batch file
 		# supplies the shell loop and must not be visible to the test binary.
-		(cd "$app_dir" && "$app_binary" -test.count=1 "-test.timeout=$timeout" \
+		(cd "$app_dir" && GOCOVERDIR="$coverage_dir/gocover" "$app_binary" -test.count=1 "-test.timeout=$timeout" \
 			-test.paniconexit0 "-test.run=$batch_pattern" "-test.coverprofile=$coverage_dir/app-$batch.txt") </dev/null
 	done < "$scratch/batches"
 fi

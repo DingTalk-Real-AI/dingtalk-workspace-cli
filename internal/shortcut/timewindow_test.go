@@ -4,10 +4,18 @@
 package shortcut
 
 import (
+	"strings"
 	"testing"
 	"time"
 	_ "time/tzdata"
 )
+
+func TestCrossPlatformCoverageLookbackDaysFlag(t *testing.T) {
+	flag := LookbackDaysFlag()
+	if flag.Name != "days" || flag.Type != FlagInt || flag.Default != "" || flag.Required || !strings.Contains(flag.Desc, "1-3650") {
+		t.Fatalf("expected optional --days with explicit bounds and no implicit window, got %+v", flag)
+	}
+}
 
 func TestCrossPlatformCoverageLookbackWindowPreservesCalendarDayAcrossDST(t *testing.T) {
 	location, err := time.LoadLocation("America/New_York")

@@ -143,3 +143,25 @@ func TestCrossPlatformCoverageLangPinnedByEnvOnlyHonorsDWSLang(t *testing.T) {
 		t.Fatal("DWS_LANG must pin the locale")
 	}
 }
+
+func TestCrossPlatformCoverageTForAndTfForDoNotMutateGlobalLang(t *testing.T) {
+	previous := Lang()
+	t.Cleanup(func() { SetLang(previous) })
+
+	SetLang("zh")
+	if NormalizeLang("en_US.UTF-8") != "en" || NormalizeLang("zh_CN.UTF-8") != "zh" || NormalizeLang("") != "zh" {
+		t.Fatal("unexpected NormalizeLang mapping")
+	}
+	if got := TFor("en", "登录成功！"); got != "Login successful!" {
+		t.Fatalf("TFor(en) = %q", got)
+	}
+	if got := TfFor("en", "%.0f 天后", 30.0); got != "in 30 days" {
+		t.Fatalf("TfFor(en) = %q", got)
+	}
+	if got := TFor("zh", "__missing_key__"); got != "__missing_key__" {
+		t.Fatalf("TFor fallback key = %q", got)
+	}
+	if Lang() != "zh" {
+		t.Fatalf("global language mutated to %q", Lang())
+	}
+}

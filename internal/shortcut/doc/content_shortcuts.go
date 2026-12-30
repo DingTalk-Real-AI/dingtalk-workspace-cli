@@ -1435,8 +1435,13 @@ func docFingerprintLinkDestination(token string) string {
 	return rest
 }
 
-// compareDocReadbackTokens compares two fingerprint token sequences,
-// allowing a profile link at an authored mention and loss of table alignment.
+const docTableCodeSpan = "table_code_span"
+
+// Limit decoding to the three observed escapes in table code spans.
+var docTableCodeEntities = strings.NewReplacer("&#95;", "_", "&lt;", "<", "&gt;", ">")
+
+// compareDocReadbackTokens allows profile links at authored mentions, loss of
+// table alignment and entity escaping in table code spans.
 //
 // Pairs are additionally required to form a consistent bijection: one
 // openDingTalkId must resolve to one profile target throughout the document, and
@@ -1458,6 +1463,11 @@ func compareDocReadbackTokens(actual, expected []string) (bool, bool) {
 	claimed := map[string]string{}
 	for index := range expected {
 		if actual[index] == expected[index] {
+			continue
+		}
+		// Decode the readback once, after parsing, so escaped code stays literal.
+		if strings.HasPrefix(actual[index], docTableCodeSpan+"\x00") &&
+			docTableCodeEntities.Replace(actual[index]) == expected[index] {
 			continue
 		}
 		if lostTableAlignment(actual[index], expected[index]) {
@@ -1537,10 +1547,14 @@ func markdownServiceSemanticTokens(source string) ([]string, bool) {
 	sourceBytes := []byte(normalizeDocInputLineEndings(source))
 	document := docMarkdown.Parser().Parse(goldmarktext.NewReader(sourceBytes))
 	builder := markdownFingerprintBuilder{}
+	inTableCell := false
 	// The callback never returns an error, so Walk cannot fail here.
 	_ = goldmarkast.Walk(document, func(node goldmarkast.Node, entering bool) (goldmarkast.WalkStatus, error) {
-		if node.Kind() == goldmarkast.KindDocument {
+		switch node.Kind() {
+		case goldmarkast.KindDocument:
 			return goldmarkast.WalkContinue, nil
+		case extensionast.KindTableCell:
+			inTableCell = entering
 		}
 		if !entering {
 			if markdownFingerprintIsLeaf(node) {
@@ -1564,7 +1578,11 @@ func markdownServiceSemanticTokens(source string) ([]string, bool) {
 					value.Write(textNode.Value(sourceBytes))
 				}
 			}
-			builder.token("code_span", value.String())
+			kind := "code_span"
+			if inTableCell {
+				kind = docTableCodeSpan
+			}
+			builder.token(kind, value.String())
 			return goldmarkast.WalkSkipChildren, nil
 		case *goldmarkast.CodeBlock:
 			builder.token("code_block", string(typed.Lines().Value(sourceBytes)))
@@ -2186,9 +2204,9 @@ func executeExport(rt *shortcut.RuntimeContext) error {
 		plan["steps"] = []string{"submit_export_job", "query_export_job", "safe_atomic_download"}
 		return rt.Output(docEnvelope("doc.export", plan))
 	}
-	submit, err := rt.CallMCPWriteData(productDoc, "submit_export_job", map[string]any{"nodeId": rt.Str("node"), "exportFormat": rt.Str("export-format")})
+	submit, err := submitExportJob(rt, "doc.export")
 	if err != nil {
-		return docUnknownWriteError("doc.export", "submit_export_job", rt.Str("node"), err)
+		return err
 	}
 	jobID := nestedString(submit, "jobId", "jobID")
 	if jobID == "" {

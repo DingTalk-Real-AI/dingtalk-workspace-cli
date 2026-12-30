@@ -140,8 +140,27 @@ func TestCrossPlatformCoverageDevAppRobotAndStepEdges(t *testing.T) {
 
 	success := map[string]any{"status": "SUCCESS", "unifiedAppId": "u-1", "clientId": "client-only"}
 	normalizeDevAppRobotResult(success)
-	if got := success["nextSteps"].([]map[string]any); len(got) != 4 {
-		t.Fatalf("steps without complete credentials = %d, want 4", len(got))
+	if _, exists := success["nextSteps"]; exists {
+		t.Fatalf("SUCCESS without complete credentials should not create nextSteps: %#v", success["nextSteps"])
+	}
+	if success["terminal"] != true {
+		t.Fatalf("SUCCESS terminal = %#v, want true", success["terminal"])
+	}
+	successLifecycle := success["lifecycle"].(map[string]any)
+	if successLifecycle["phase"] != "ready" || successLifecycle["overallComplete"] != true || successLifecycle["publicUseReady"] != true {
+		t.Fatalf("SUCCESS lifecycle = %#v, want ready complete state", successLifecycle)
+	}
+
+	approvalWithoutVersion := map[string]any{"status": "APPROVAL_REQUIRED", "unifiedAppId": "u-1", "clientId": "client-only"}
+	normalizeDevAppRobotResult(approvalWithoutVersion)
+	if got := approvalWithoutVersion["nextSteps"].([]map[string]any); len(got) != 4 {
+		t.Fatalf("APPROVAL_REQUIRED without versionId steps = %d, want 4", len(got))
+	}
+
+	approvalWithVersion := map[string]any{"status": "APPROVAL_REQUIRED", "unifiedAppId": "u-1", "versionId": "v-1", "clientId": "client-only"}
+	normalizeDevAppRobotResult(approvalWithVersion)
+	if got := approvalWithVersion["nextSteps"].([]map[string]any); len(got) != 3 {
+		t.Fatalf("APPROVAL_REQUIRED with versionId steps = %d, want 3", len(got))
 	}
 
 	connect := devAppRobotConnectStep("", "")

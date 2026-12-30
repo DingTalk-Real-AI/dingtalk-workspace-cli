@@ -60,13 +60,9 @@ func ParseFlexibleTime(flagName, value string) (time.Time, error) {
 	if instant, err := time.Parse(time.RFC3339Nano, value); err == nil {
 		return instant, nil
 	}
-	zone := strings.TrimSpace(os.Getenv("DWS_TIMEZONE"))
-	if zone == "" {
-		zone = "Asia/Shanghai"
-	}
-	loc, err := time.LoadLocation(zone)
+	loc, err := timeInputLocation()
 	if err != nil {
-		return time.Time{}, timeInputError{fmt.Errorf("invalid DWS_TIMEZONE %q: %w", zone, err)}
+		return time.Time{}, err
 	}
 	for _, layout := range FlexTimeLayouts {
 		if instant, err := time.ParseInLocation(layout, value, loc); err == nil {
@@ -76,6 +72,18 @@ func ParseFlexibleTime(flagName, value string) (time.Time, error) {
 	return time.Time{}, timeInputError{fmt.Errorf("cannot parse time for --%s (input: %q)\n  hint: supported formats: RFC3339, YYYY-MM-DD HH:mm:ss, YYYY-MM-DD", flagName, value)}
 }
 
+func timeInputLocation() (*time.Location, error) {
+	zone := strings.TrimSpace(os.Getenv("DWS_TIMEZONE"))
+	if zone == "" {
+		zone = "Asia/Shanghai"
+	}
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		return nil, timeInputError{fmt.Errorf("invalid DWS_TIMEZONE %q: %w", zone, err)}
+	}
+	return loc, nil
+}
+
 // ParseISOTimeToMillis projects the shared parser onto epoch milliseconds.
 func ParseISOTimeToMillis(flagName, value string) (int64, error) {
 	instant, err := ParseFlexibleTime(flagName, value)
@@ -83,6 +91,60 @@ func ParseISOTimeToMillis(flagName, value string) (int64, error) {
 		return 0, err
 	}
 	return instant.UnixMilli(), nil
+}
+
+// ParseCalendarListBoundary returns epoch milliseconds for list_calendar_events.
+// A date-only --end includes that day, but the service excludes its upper bound.
+func ParseCalendarListBoundary(flagName, value string) (int64, error) {
+	instant, err := ParseFlexibleTime(flagName, value)
+	if err != nil {
+		return 0, err
+	}
+	// Keep the original date in UTC: parsing a missing local midnight can
+	// normalize it to the previous day. Explicit instants must not move.
+	raw := strings.Trim(strings.TrimSpace(value), "\"'")
+	for _, layout := range []string{time.DateOnly, "2006/01/02", "20060102"} {
+		if day, err := time.Parse(layout, raw); err == nil {
+			if flagName == "end" {
+				day = day.AddDate(0, 0, 1)
+			}
+			return calendarDayStart(day, instant.Location()).UnixMilli(), nil
+		}
+	}
+	return instant.UnixMilli(), nil
+}
+
+// CalendarListDayWindow includes today through the validated day offset.
+// Add dates in UTC before resolving either local boundary: a midnight gap
+// must not carry its shifted wall clock into the other end of the interval.
+func CalendarListDayWindow(now time.Time, days int) (start, end int64, err error) {
+	loc, err := timeInputLocation()
+	if err != nil {
+		return 0, 0, err
+	}
+	today, err := time.Parse(time.DateOnly, now.In(loc).Format(time.DateOnly))
+	if err != nil {
+		return 0, 0, timeInputError{err}
+	}
+	return calendarDayStart(today, loc).UnixMilli(), calendarDayStart(today.AddDate(0, 0, days+1), loc).UnixMilli(), nil
+}
+
+// Walk zone intervals from before the earliest possible local midnight.
+// Pick the first occurrence on a rollback, or the first valid time after a gap.
+func calendarDayStart(day time.Time, loc *time.Location) time.Time {
+	cursor := day.Add(-24 * time.Hour).In(loc)
+	for {
+		_, offset := cursor.Zone()
+		midnight := day.Add(-time.Duration(offset) * time.Second)
+		if midnight.Before(cursor) {
+			return cursor
+		}
+		_, next := cursor.ZoneBounds()
+		if next.IsZero() || !next.After(cursor) || midnight.Before(next) {
+			return midnight.In(loc)
+		}
+		cursor = next
+	}
 }
 
 func isDecimalDigits(value string) bool {

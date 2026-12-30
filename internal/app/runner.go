@@ -33,6 +33,7 @@ import (
 	authpkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/executor"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/logging"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/publishedmcp"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/requestmeta"
@@ -230,6 +231,7 @@ func (r *runtimeRunner) ResolveToolProduct(ctx context.Context, productIDs []str
 	}
 	checked := make([]string, 0, len(productIDs))
 	discoveryFailures := make([]string, 0, len(productIDs))
+	var loginRequired error
 	for _, productID := range productIDs {
 		productID = strings.TrimSpace(productID)
 		if productID == "" {
@@ -240,6 +242,12 @@ func (r *runtimeRunner) ResolveToolProduct(ctx context.Context, productIDs []str
 		if err != nil {
 			var typed *apperrors.Error
 			if errors.As(err, &typed) && typed.Reason == "endpoint_not_resolved" {
+				continue
+			}
+			// A missing local login precedes tools/list. Keep trying compatible
+			// products, but do not turn a login failure into a discovery outage.
+			if typed != nil && typed.Category == apperrors.CategoryAuth && typed.Reason == "not_authenticated" {
+				loginRequired = err
 				continue
 			}
 			discoveryFailures = append(discoveryFailures, fmt.Sprintf("%s: %v", productID, err))
@@ -257,6 +265,9 @@ func (r *runtimeRunner) ResolveToolProduct(ctx context.Context, productIDs []str
 			apperrors.WithOperation("tools/list"),
 			apperrors.WithReason("mcp_tool_discovery_failed"),
 		)
+	}
+	if loginRequired != nil {
+		return "", loginRequired
 	}
 	return "", apperrors.NewDiscovery(
 		fmt.Sprintf("tool %q is not exposed by compatible MCP products %v", toolName, checked),
@@ -825,6 +836,7 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 	nonRefreshableAuth := hasPluginAuth || hasRequestToken
 
 	authToken := ""
+	var knownRegion *authpkg.LoginRegion
 	var prewarmedRuntimeContext <-chan runtimecontext.Result
 	if hasRequestToken {
 		reportActor(audit.Actor{}, true)
@@ -860,9 +872,19 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 			(snapshot.LoginRegionKnown || authpkg.MCPBaseURLOverride() != "") {
 			endpoint = activeDingTalkGatewayEndpointForLoginRegion(endpoint, snapshot.LoginRegion)
 		}
+		if snapshot.LoginRegionKnown {
+			knownRegion = &snapshot.LoginRegion
+		}
+	}
+	// PAT errors returned without the interactive flow still need links for the
+	// request's own site; a scoped token only reveals it through the endpoint.
+	patRegion := dingTalkURLLoginRegion(endpoint)
+	if knownRegion != nil {
+		patRegion = *knownRegion
 	}
 
-	singleRecordPage := aitableprotocol.IsSingleRecordPageRequest(ctx, invocation.CanonicalProduct, invocation.Tool)
+	singleRecordPage := aitableprotocol.IsSingleRecordPageRequest(ctx, invocation.CanonicalProduct, invocation.Tool) ||
+		helpers.IsAitablePsqlDiagnostic(ctx, invocation.CanonicalProduct, invocation.Tool)
 	retryAuth := func(err error) (executor.Result, error, bool) {
 		return r.retryAuthRefreshRequired(retryCtx, endpoint, invocation, authToken, err, nonRefreshableAuth || singleRecordPage)
 	}
@@ -955,10 +977,10 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 	if err := runnerPreflightDocDownload(r, callCtx, tc, endpoint, invocation); err != nil {
 		if patCheck := apperrors.AsPatAuthCheckError(err); patCheck != nil {
 			if hasRequestToken {
-				return executor.Result{}, patCheck
+				return executor.Result{}, patErrorForLoginRegion(patCheck, patRegion)
 			}
 			if IsPatRetrying(ctx) {
-				return executor.Result{}, patCheck
+				return executor.Result{}, patErrorForLoginRegion(patCheck, patRegion)
 			}
 			return runnerHandlePatAuthCheck(retryCtx, r, invocation, patCheck, defaultConfigDir(), os.Stderr)
 		}
@@ -1079,10 +1101,10 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 		if editionErr := fn(callResult.Content); editionErr != nil {
 			if patCheck := apperrors.AsPatAuthCheckError(editionErr); patCheck != nil {
 				if hasRequestToken || singleRecordPage {
-					return executor.Result{}, patCheck
+					return executor.Result{}, patErrorForLoginRegion(patCheck, patRegion)
 				}
 				if IsPatRetrying(ctx) {
-					return executor.Result{}, patCheck // already retried once, don't loop
+					return executor.Result{}, patErrorForLoginRegion(patCheck, patRegion) // already retried once, don't loop
 				}
 				return runnerHandlePatAuthCheck(retryCtx, r, invocation, patCheck, defaultConfigDir(), os.Stderr)
 			}
@@ -1099,10 +1121,10 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 	// ---- Structured PAT auth check (open-source fallback) ----
 	if patCheck := apperrors.ClassifyPatAuthCheck(callResult.Content); patCheck != nil {
 		if hasRequestToken || singleRecordPage {
-			return executor.Result{}, patCheck
+			return executor.Result{}, patErrorForLoginRegion(patCheck, patRegion)
 		}
 		if IsPatRetrying(ctx) {
-			return executor.Result{}, patCheck // already retried once, don't loop
+			return executor.Result{}, patErrorForLoginRegion(patCheck, patRegion) // already retried once, don't loop
 		}
 		return runnerHandlePatAuthCheck(retryCtx, r, invocation, patCheck, defaultConfigDir(), os.Stderr)
 	}
@@ -1193,7 +1215,10 @@ func (r *runtimeRunner) executeInvocation(ctx context.Context, endpoint string, 
 	// map payloads that don't already carry a success flag. Business errors
 	// (success=false) are intercepted above, so reaching here means the call
 	// succeeded. Additive only — existing keys are never overwritten.
-	if callResult.Content != nil {
+	// Preserve missing success for calendar shares: only the server can confirm a
+	// non-idempotent card send.
+	requireExplicitSuccess := invocation.CanonicalProduct == "calendar" && invocation.Tool == "send_calendar_event_card"
+	if callResult.Content != nil && !requireExplicitSuccess {
 		if _, has := callResult.Content["success"]; !has {
 			callResult.Content["success"] = true
 		}

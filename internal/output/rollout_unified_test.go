@@ -35,7 +35,7 @@ func TestCrossPlatformCoverageValidateRolloutTransition(t *testing.T) {
 }
 
 func TestCrossPlatformCoverageAdaptMCPUsesSameEnvelope(t *testing.T) {
-	result := Success(map[string]any{"id": "a"})
+	result := Success(map[string]any{"id": "a"}, WithLegacyMCPSuccessFields())
 	mcp, err := AdaptMCP(result)
 	if err != nil {
 		t.Fatal(err)
@@ -46,9 +46,82 @@ func TestCrossPlatformCoverageAdaptMCPUsesSameEnvelope(t *testing.T) {
 	if _, exists := mcp.StructuredContent["contract_version"]; exists {
 		t.Fatalf("structured content must not expose contract_version: %#v", mcp.StructuredContent)
 	}
+	for _, field := range []string{"status", "success"} {
+		if _, exists := mcp.StructuredContent[field]; exists {
+			t.Fatalf("structured content must not expose CLI compatibility field %q: %#v", field, mcp.StructuredContent)
+		}
+	}
 	if got := mcp.StructuredContent["outcome"]; got != string(OutcomeSuccess) {
 		t.Fatalf("outcome=%v", got)
 	}
+}
+
+func TestCrossPlatformCoverageLegacyFormReceiptPresentations(t *testing.T) {
+	t.Run("unrelated command keeps its data nested even with form-like fields", func(t *testing.T) {
+		cmd := &cobra.Command{Use: "get"}
+		var stdout bytes.Buffer
+		cmd.SetOut(&stdout)
+		// Only an explicit presentation option may change the CLI envelope.
+		result := Success(map[string]any{"status": "active", "success": false, "result": "unchanged"})
+		code, err := EmitResult(cmd, result)
+		var receipt map[string]any
+		if err != nil || code != 0 || json.Unmarshal(stdout.Bytes(), &receipt) != nil || receipt["outcome"] != "success" {
+			t.Fatalf("unexpected result: %s (exit %d, err %v)", stdout.String(), code, err)
+		}
+		data, _ := receipt["data"].(map[string]any)
+		for key, want := range map[string]any{"status": "active", "success": false, "result": "unchanged"} {
+			if _, promoted := receipt[key]; promoted || data[key] != want {
+				t.Fatalf("legacy projection changed %s: %s", key, stdout.String())
+			}
+		}
+	})
+
+	t.Run("ordinary form submit keeps the legacy envelope fields", func(t *testing.T) {
+		cmd := &cobra.Command{Use: "submit"}
+		var stdout bytes.Buffer
+		cmd.SetOut(&stdout)
+		result := Success(map[string]any{"rowId": "row"}, WithLegacyMCPSuccessFields())
+
+		code, err := EmitResult(cmd, result)
+		var receipt struct {
+			Status  string `json:"status"`
+			Success bool   `json:"success"`
+			Outcome string `json:"outcome"`
+			Data    struct {
+				RowID string `json:"rowId"`
+			} `json:"data"`
+		}
+		if err != nil || code != 0 || json.Unmarshal(stdout.Bytes(), &receipt) != nil ||
+			receipt.Status != "success" || !receipt.Success || receipt.Outcome != "success" || receipt.Data.RowID != "row" {
+			t.Fatalf("ordinary form receipt changed: %s (exit %d, err %v)", stdout.String(), code, err)
+		}
+	})
+
+	t.Run("shortcut keeps the verified record at its original path", func(t *testing.T) {
+		cmd := &cobra.Command{Use: "+form-submit"}
+		var stdout bytes.Buffer
+		cmd.SetOut(&stdout)
+		result := Success(map[string]any{
+			"status":       "success",
+			"result":       map[string]any{"recordId": "row"},
+			"verification": map[string]any{"status": "verified"},
+		}, WithLegacyPayloadPresentation())
+
+		code, err := EmitResult(cmd, result)
+		var receipt struct {
+			Status string `json:"status"`
+			Result struct {
+				RecordID string `json:"recordId"`
+			} `json:"result"`
+			Verification struct {
+				Status string `json:"status"`
+			} `json:"verification"`
+		}
+		if err != nil || code != 0 || json.Unmarshal(stdout.Bytes(), &receipt) != nil ||
+			receipt.Status != "success" || receipt.Result.RecordID != "row" || receipt.Verification.Status != "verified" {
+			t.Fatalf("shortcut form receipt changed: %s (exit %d, err %v)", stdout.String(), code, err)
+		}
+	})
 }
 
 func TestCrossPlatformCoverageCommandResultDetachesMutableFrameworkPayload(t *testing.T) {

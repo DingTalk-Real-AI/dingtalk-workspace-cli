@@ -4,8 +4,10 @@
 package smart
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -49,6 +51,158 @@ func TestCrossPlatformCoverageCollabRelatedTasks(t *testing.T) {
 		if !errors.As(err, &f) || apperrors.ExitCode(err) != code || f.PartialResult["count"] != 1 {
 			t.Fatalf("%d %T %v", code, err, err)
 		}
+	}
+}
+
+func TestCrossPlatformCoverageRelatedTasksLimit(t *testing.T) {
+	const tool = "todo/get_user_todos_in_current_org"
+	for _, invalid := range []string{"0", "-1", "abc"} {
+		c := &calendarSmartTestCaller{}
+		_, _, err := runCalendarSmartCLI(t, c, "todo", "+get-related-tasks", "--max-items", invalid)
+		if apperrors.ExitCode(err) != 3 || len(c.calls) != 0 {
+			t.Fatalf("max-items=%s: err=%v calls=%v", invalid, err, c.calls)
+		}
+	}
+
+	const first = `{"todoCards":[{"taskId":"x","isDone":true},{"taskId":"a","subject":"same","isDone":false}],"hasMore":true}`
+	const last = `{"todoCards":[{"taskId":"a","isDone":false},{"taskId":"b","subject":"same","isDone":false},{"taskId":"c","isDone":false}],"hasMore":false}`
+	for _, tc := range []struct {
+		limit, stop string
+		want        []string
+	}{
+		{"2", "max_items", []string{"a", "b"}},
+		{"3", "complete", []string{"a", "b", "c"}},
+	} {
+		c := &calendarSmartTestCaller{steps: map[string][]calendarSmartTestStep{tool: {{text: first}, {text: last}}}}
+		data, raw, err := runCalendarSmartCLI(t, c, "todo", "+get-related-tasks", "--status", "undone", "--max-items", tc.limit)
+		if err != nil || len(c.calls) != 2 || c.calls[0].args["pageSize"] != "20" ||
+			data["count"] != float64(len(tc.want)) || data["complete"] != (tc.stop == "complete") || data["stopReason"] != tc.stop {
+			t.Fatalf("max-items=%s: err=%v calls=%v result=%s", tc.limit, err, c.calls, raw)
+		}
+		var ids []string
+		for _, task := range data["tasks"].([]any) {
+			ids = append(ids, task.(map[string]any)["taskId"].(string))
+		}
+		if !slices.Equal(ids, tc.want) {
+			t.Fatalf("got %v, want %v", ids, tc.want)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageRelatedTasksLimitFetchError(t *testing.T) {
+	const tool = "todo/get_user_todos_in_current_org"
+	const first = `{"todoCards":[{"taskId":"a"},{"taskId":"b"}],"hasMore":true}`
+	for _, limit := range []int{1, 2} {
+		cause := apperrors.NewAuth("expired")
+		c := &calendarSmartTestCaller{steps: map[string][]calendarSmartTestStep{tool: {{text: first}, {err: cause}}}}
+		_, _, err := runCalendarSmartCLI(t, c, "todo", "+get-related-tasks", "--max-items", fmt.Sprint(limit))
+		var partial *helpers.PagedReadFailure
+		if !errors.As(err, &partial) || !errors.Is(err, cause) || apperrors.ExitCode(err) != 2 || len(c.calls) != 2 {
+			t.Fatalf("limit=%d: err=%v calls=%v", limit, err, c.calls)
+		}
+		data := partial.PartialResult
+		tasks, _ := data["tasks"].([]map[string]any)
+		if data["complete"] != false || data["stopReason"] != "fetch_error" || data["count"] != limit ||
+			len(tasks) != limit || tasks[0]["taskId"] != "a" {
+			t.Fatalf("limit=%d: unexpected partial tasks: %v", limit, data)
+		}
+		warnings, _ := data["warnings"].([]string)
+		if len(warnings) == 0 || warnings[0] != "分页未完成（fetch_error）" {
+			t.Fatalf("lost fetch warning: %v", warnings)
+		}
+		if limit == 2 {
+			if data["retryCursor"] != "2" || len(warnings) != 1 || tasks[1]["taskId"] != "b" {
+				t.Fatalf("uncut page must remain resumable: %v", data)
+			}
+			continue
+		}
+		if _, exists := data["retryCursor"]; exists || len(warnings) != 2 ||
+			!strings.Contains(warnings[1], "截断") || !strings.Contains(warnings[1], "跳过") {
+			t.Fatalf("unsafe continuation or missing truncation warning: %v", data)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageRelatedTasksLimitUnknownStatus(t *testing.T) {
+	const tool = "todo/get_user_todos_in_current_org"
+	const page = `{"todoCards":[{"taskId":"x"},{"taskId":"a","isDone":false},{"taskId":"b","isDone":false}],"hasMore":false}`
+	c := &calendarSmartTestCaller{steps: map[string][]calendarSmartTestStep{tool: {{text: page}}}}
+	data, raw, err := runCalendarSmartCLI(t, c, "todo", "+get-related-tasks", "--status", "undone", "--max-items", "1")
+	tasks, _ := data["tasks"].([]any)
+	if err != nil || data["complete"] != false || data["stopReason"] != "bad_items" ||
+		data["count"] != float64(1) || len(tasks) != 1 || tasks[0].(map[string]any)["taskId"] != "a" {
+		t.Fatalf("err=%v result=%s", err, raw)
+	}
+	warnings, _ := data["warnings"].([]any)
+	if len(warnings) != 2 || !strings.Contains(warnings[0].(string), "缺少可判定的完成状态") ||
+		!strings.Contains(warnings[1].(string), "截断") || strings.Contains(warnings[1].(string), "游标") {
+		t.Fatalf("unexpected warnings: %v", warnings)
+	}
+}
+
+func TestCrossPlatformCoverageRelatedTasksStatus(t *testing.T) {
+	const tool = "todo/get_user_todos_in_current_org"
+	const numeric = `
+		{"taskId":"a","subject":"same","finalStatusStage":2},
+		{"taskId":"b","subject":"same","finalStatusStage":0}`
+	const mixed = numeric + `,
+		{"taskId":"c","isDone":true},{"taskId":"d","status":"TODO"},
+		{"taskId":"e","finalStatusStage":"2"},{"taskId":"f","finalStatusStage":"0"}`
+	for _, tc := range []struct {
+		name, cards  string
+		done, undone []string
+	}{
+		{"numeric", numeric, []string{"a"}, []string{"b"}},
+		{"mixed", mixed, []string{"a", "c", "e"}, []string{"b", "d", "f"}},
+	} {
+		for _, status := range []string{"true", "done", "false", "undone"} {
+			t.Run(tc.name+"/"+status, func(t *testing.T) {
+				want, param := tc.undone, "false"
+				if status == "true" || status == "done" {
+					want, param = tc.done, "true"
+				}
+				records := `{"success":true,"result":{"todoCards":[` + tc.cards + `],"hasMore":false}}`
+				c := &calendarSmartTestCaller{steps: map[string][]calendarSmartTestStep{tool: {{text: records}}}}
+				data, raw, err := runCalendarSmartCLI(t, c, "todo", "+get-related-tasks", "--status", status)
+				if err != nil || len(c.calls) != 1 || c.calls[0].args["todoStatus"] != param {
+					t.Fatalf("err=%v calls=%v", err, c.calls)
+				}
+				tasks, ok := data["tasks"].([]any)
+				if !ok || data["count"] != float64(len(want)) || data["complete"] != true || data["stopReason"] != "complete" {
+					t.Fatalf("want IDs %v and a complete result, got %s", want, raw)
+				}
+				var ids []string
+				for _, task := range tasks {
+					card, _ := task.(map[string]any)
+					id, _ := card["taskId"].(string)
+					ids = append(ids, id)
+				}
+				if !slices.Equal(ids, want) {
+					t.Fatalf("got IDs %v, want %v", ids, want)
+				}
+			})
+		}
+	}
+}
+
+func TestCrossPlatformCoverageRelatedCompletion(t *testing.T) {
+	for _, tc := range []struct {
+		stage any
+		want  string
+	}{
+		{2, "true"}, {int64(2), "true"}, {float64(2), "true"}, {json.Number("2"), "true"}, {"2", "true"},
+		{0, "false"}, {int64(0), "false"}, {float64(0), "false"}, {json.Number("0"), "false"}, {"0", "false"},
+		{true, "true"}, {false, "false"}, {"DONE", "true"}, {"undone", "false"},
+		{1, ""}, {2.5, ""}, {json.Number("3"), ""}, {"unknown", ""}, {nil, ""},
+	} {
+		if got := relatedCompletion(map[string]any{"finalStatusStage": tc.stage}); got != tc.want {
+			t.Errorf("stage %T(%v) = %q, want %q", tc.stage, tc.stage, got, tc.want)
+		}
+	}
+	if relatedCompletion(map[string]any{"isDone": false, "finalStatusStage": 2}) != "false" ||
+		relatedCompletion(map[string]any{"finalStatusStage": 1, "status": "DONE"}) != "true" ||
+		relatedCompletion(map[string]any{"status": 2}) != "" {
+		t.Fatal("unexpected completion field precedence or numeric mapping outside finalStatusStage")
 	}
 }
 

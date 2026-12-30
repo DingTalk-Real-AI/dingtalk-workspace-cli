@@ -22,7 +22,7 @@ func TestCrossPlatformCoverageAITablePageParsingRemainingEdges(t *testing.T) {
 		"missing records with invalid count": `{"data":{"totalCount":"invalid"}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := parseRecordQueryPage(raw); err == nil {
+			if _, err := parseRecordQueryPage(raw, 100, true); err == nil {
 				t.Fatalf("parseRecordQueryPage(%q) succeeded", raw)
 			}
 		})
@@ -31,7 +31,7 @@ func TestCrossPlatformCoverageAITablePageParsingRemainingEdges(t *testing.T) {
 
 func TestCrossPlatformCoverageParseRecordQueryPageEmptyFinalPage(t *testing.T) {
 	t.Run("without totalCount", func(t *testing.T) {
-		page, err := parseRecordQueryPage(`{"data":{}}`)
+		page, err := parseRecordQueryPage(`{"data":{}}`, 100, true)
 		if err != nil {
 			t.Fatalf("parseRecordQueryPage(`{\"data\":{}}`) unexpected error: %v", err)
 		}
@@ -47,7 +47,7 @@ func TestCrossPlatformCoverageParseRecordQueryPageEmptyFinalPage(t *testing.T) {
 	})
 
 	t.Run("with totalCount", func(t *testing.T) {
-		page, err := parseRecordQueryPage(`{"data":{"totalCount":0}}`)
+		page, err := parseRecordQueryPage(`{"data":{"totalCount":0}}`, 100, true)
 		if err != nil {
 			t.Fatalf("parseRecordQueryPage(`{\"data\":{\"totalCount\":0}}`) unexpected error: %v", err)
 		}

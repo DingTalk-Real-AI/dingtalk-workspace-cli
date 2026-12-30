@@ -18,6 +18,7 @@ import (
 )
 
 func TestCrossPlatformCoveragePATRetryRemainingPureAndWaitCoverage(t *testing.T) {
+	pinPATTestLang(t, "zh")
 	typed := apperrors.NewAPI("ordinary", apperrors.WithHint("insufficient_scope"))
 	if !isPatScopeError(typed) {
 		t.Fatal("typed insufficient_scope was not recognized")

@@ -39,8 +39,8 @@ metadata:
 
 | 用户意图 | 唯一推荐入口 | 关键边界 |
 |---|---|---|
-| 按标题或时间找听记 | `dws minutes +search --scope all --query "<关键词>" --page-all` | `scope` 可选 `mine/shared/all`；省略 query/start/end 时列出最近听记。`all --page-all` 分别追完 mine/shared 后去重，不把单个 noLimit 端点当完整全集 |
-| 浏览我创建、共享给我或全部可访问听记 | `+list-mine` / `+list-shared` / `+list-all` | 默认是可续拉预览；要声称完整必须加 `--page-all` 并检查 `complete=true`。用户只说“我的听记”不等于明确 `mine`，范围不清时用 `all` |
+| 按标题或时间找听记 | `dws minutes +search --scope all --query "<关键词>" --page-all` | `scope` 选 `mine/shared/all`。无筛选时列最近听记。`all --page-all` 追完 mine/shared 后按 taskUuid 去重，单个 noLimit 端点不能证明完整 |
+| 浏览我创建、共享给我或全部可访问听记 | `+list-mine` / `+list-shared` / `+list-all` | 默认可续拉预览。完整须用 `--page-all` 并核对 `complete=true`。只说“我的听记”未指明 `mine`，范围不清时用 `all` |
 | 读取语音备忘、AI 通话、AI 对话记录 | `dws minutes audio-memo list --format json` | 同一入口查询可见语音记录，无需用户指定 type。按真实 `nextCursor` 续页；`items[].text` 是列表展示文本，不是完整对话原话。实际可见范围以服务端已发布版本为准 |
 | 按真实标签找听记 | `dws minutes tag list --format json`，再 `tag query --tag-id <真实tagId>` | 标签不等于关键词；空标签即结束。按标签查找的分页细节见局部意图 |
 | 创建或删除自定义标签，为听记添加或移除标签 | `tag create` / `tag delete` / `tag add` / `tag remove` | 前缀为 `dws minutes`；先锁定真实标签和听记。创建定义不自动关联，删除定义与移除关联含义不同，详见局部意图 |
@@ -62,7 +62,7 @@ metadata:
 
 ### 搜索与列表执行胶囊
 
-用户要求“全部、所有、完整、汇总整个范围”时，首轮直接使用 `--page-all`：
+要求全部、所有、完整或汇总整个范围时，首轮用 `--page-all`。
 
 ```text
 dws minutes +search --query "<关键词>" --scope all --page-all --format json
@@ -72,7 +72,9 @@ dws minutes +list-shared --page-all --format json
 dws minutes +list-all --page-all --format json
 ```
 
-只有用户明确要第一页、预览或样本时才省略 `--page-all`，如实保留完整性与续页证据。每页 N 条须首轮及续页均传 `--limit N`，不能取默认数量后只展示 N 条冒充；限定页数用 `--page-all --page-limit N`，手动续页用同一 leaf 的 `--cursor <真实 next_token>`，不扩大为全量。`+list-all` 的 `--cursor` 与 `--page-all` 互斥。有时间窗用 `+search`，因为 `+list-*` 不接受 `--start/--end`。
+`+search`、`+list-all`、`+list-mine` 的 `--days N`（本地回溯 1–3650 天）与 `--start`、`--end` 互斥。两个列表支持 `--start-time`、`--end-time` 别名和毫秒时间戳，结束日期含当天。
+
+仅预览、首页或样本可省略 `--page-all`，保留完整性与续页证据。每页 N 条用 `--limit N`，不得截取。限页用 `--page-all --page-limit N`，续页沿用时间和筛选条件，加 `--cursor <真实 next_token>`。`+list-all` 的 `--cursor` 与 `--page-all` 互斥。
 
 ## 目标与完整性
 

@@ -48,7 +48,7 @@ func TestCrossPlatformCoverageActiveConversationsCompatibilityMatchesPrimary(t *
 				var stdout, stderr bytes.Buffer
 				root.SetOut(&stdout)
 				root.SetErr(&stderr)
-				args := []string{"chat", name, "--page-all", "--end", "2026-09-08", "--page-delay", "0", "--format", "json"}
+				args := []string{"chat", name, "--page-all", "--end", "2026-09-08T00:00:00+08:00", "--page-delay", "0", "--format", "json"}
 				root.SetArgs(append(args, tc.flags...))
 				executed, err := root.ExecuteC()
 				if (err != nil) != tc.wantError || len(caller.calls) != tc.wantCalls {

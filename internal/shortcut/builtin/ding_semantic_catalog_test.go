@@ -29,8 +29,8 @@ func TestCrossPlatformCoverageDINGSemanticCatalogExactlyCoversRegisteredSurface(
 			registered[item.Command] = item
 		}
 	}
-	if source.Service != "ding" || len(registered) != 5 || len(source.Shortcuts) != 5 {
-		t.Fatalf("service/registered/catalog=%s/%d/%d, want ding/5/5", source.Service, len(registered), len(source.Shortcuts))
+	if source.Service != "ding" || len(registered) != 6 || len(source.Shortcuts) != 6 {
+		t.Fatalf("service/registered/catalog=%s/%d/%d, want ding/6/6", source.Service, len(registered), len(source.Shortcuts))
 	}
 	wantCompatibilityVisible := map[string]bool{
 		"+list":            true,
@@ -95,7 +95,7 @@ func TestCrossPlatformCoverageDINGSemanticCatalogExactlyCoversRegisteredSurface(
 	if len(missing) > 0 || len(stale) > 0 {
 		t.Fatalf("catalog mismatch: missing=%v stale=%v", missing, stale)
 	}
-	if public != 1 || unavailable != 2 || compatibilityVisible != len(wantCompatibilityVisible) {
-		t.Fatalf("public/unavailable/compatibility-visible=%d/%d/%d, want 1/2/%d", public, unavailable, compatibilityVisible, len(wantCompatibilityVisible))
+	if public != 2 || unavailable != 2 || compatibilityVisible != len(wantCompatibilityVisible) {
+		t.Fatalf("public/unavailable/compatibility-visible=%d/%d/%d, want 2/2/%d", public, unavailable, compatibilityVisible, len(wantCompatibilityVisible))
 	}
 }

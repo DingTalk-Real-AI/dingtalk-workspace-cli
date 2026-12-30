@@ -268,15 +268,16 @@ func aitableSubmitFormResultSpec() *contract.ResultSpec {
 	return &contract.ResultSpec{
 		Outcomes: []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure},
 		DataSchema: json.RawMessage(`{
-  "type":"object","description":"submit_form 的 MCP 响应",
-  "properties":{"data":{"type":"object","description":"表单提交后生成的记录标识","properties":{
+  "type":"object","description":"普通表单提交后生成的记录标识",
+  "properties":{
     "baseId":{"type":"string","description":"Base ID 回显"},
     "tableId":{"type":"string","description":"Table ID 回显"},
     "viewId":{"type":"string","description":"表单视图 ID 回显"},
     "rowId":{"type":"string","description":"提交后生成的记录 ID"},
-    "version":{"type":"integer","description":"提交后的数据版本号"}
-  },"required":["baseId","tableId","viewId","rowId","version"],"additionalProperties":true}},
-  "required":["data"],"additionalProperties":true
+    "version":{"type":["integer","null"],"description":"旧 Provider 可选提供的历史提交版本"},
+    "acceptedVersion":{"type":["integer","null"],"description":"协同日志受理版本"},
+    "validationVersion":{"type":["integer","null"],"description":"校验使用的文档版本"}
+  },"required":["baseId","tableId","viewId","rowId"],"additionalProperties":true
 }`),
 	}
 }

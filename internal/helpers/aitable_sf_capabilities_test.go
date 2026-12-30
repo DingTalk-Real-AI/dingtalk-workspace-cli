@@ -255,6 +255,9 @@ func TestCrossPlatformCoverageAitableSFBuiltinAIPassThrough(t *testing.T) {
 		{"field", "update", "--base-id", "B", "--table-id", "T", "--field-id", "A", "--ai-config", config},
 	} {
 		caller := &aitableTestCaller{}
+		if args[1] == "create" {
+			caller.responses = []string{`{"results":[{"success":true,"fieldId":"f"}]}`}
+		}
 		if err := runAitableCoverageCommand(t, caller, args...); err != nil {
 			t.Fatal(err)
 		}

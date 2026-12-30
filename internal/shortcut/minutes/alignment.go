@@ -42,6 +42,7 @@ var Search = shortcut.Shortcut{
 	Flags: []shortcut.Flag{
 		{Name: "query", Type: shortcut.FlagString, Desc: "标题关键词；无条件默认列最近听记，shortcut 会对后端结果再次精确包含过滤"},
 		{Name: "scope", Type: shortcut.FlagString, Default: "all", Desc: "搜索范围", Enum: []string{"mine", "shared", "all"}},
+		shortcut.LookbackDaysFlag(),
 		{Name: "start", Type: shortcut.FlagString, Desc: "开始时间（YYYY-MM-DD、本地日期时间或 RFC3339，无偏移使用本地时区）；仅传日期时查询本地当天"},
 		{Name: "end", Type: shortcut.FlagString, Desc: "结束时间（YYYY-MM-DD、本地日期时间或 RFC3339，无偏移使用本地时区）；日期包含本地当天"},
 		{Name: "limit", Type: shortcut.FlagInt, Default: "20", Desc: "每页条数，必须大于 0"},
@@ -53,14 +54,13 @@ var Search = shortcut.Shortcut{
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"page-all", "page-limit"}, Description: minutesPageLimitRule},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"limit", "page-limit"}, Description: "--limit/--page-limit 必须大于 0"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"start", "end"}, Description: "开始时间不能晚于结束时间"},
+		{Kind: shortcut.ConstraintMutuallyExclusive, Flags: []string{"days", "start"}, PresenceOnly: true},
+		{Kind: shortcut.ConstraintMutuallyExclusive, Flags: []string{"days", "end"}, PresenceOnly: true},
 	},
 	Tips: []string{`dws minutes +search --query "周会" --scope all`, `dws minutes +search --start "2026-08-01T00:00:00+08:00" --scope mine --page-all`},
 	Validate: func(rt *shortcut.RuntimeContext) error {
-		if rt.Changed("page-limit") && !rt.Bool("page-all") {
-			return apperrors.NewValidation(minutesPageLimitRule)
-		}
-		if rt.Int("limit") <= 0 || rt.Int("page-limit") <= 0 {
-			return apperrors.NewValidation("--limit 和 --page-limit 必须大于 0")
+		if err := validateMinutesList(rt); err != nil {
+			return err
 		}
 		_, _, err := minutesTimeRange(rt.Str("start"), rt.Str("end"))
 		return err
@@ -260,7 +260,7 @@ func executeMinutesSearch(rt *shortcut.RuntimeContext) error {
 	if err != nil {
 		return err
 	}
-	base := map[string]any{}
+	base := minutesLookbackParams(rt)
 	if start != 0 {
 		base["createTimeStart"] = float64(start)
 	}

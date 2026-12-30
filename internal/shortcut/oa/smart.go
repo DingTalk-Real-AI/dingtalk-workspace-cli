@@ -120,25 +120,50 @@ var MyInitiated = shortcut.Shortcut{
 		"需要兼容旧的 initiated 输出字段时使用；一般列表与分页可直接使用 +list-submitted。",
 		true,
 		oaCollectionResult("initiated", "严格验证的已发起审批实例页"), oaPagePagination("page"),
-		[]contract.ParamDecl{{Name: "query", Property: "query"}, {Name: "page"}, {Name: "limit"}},
-		"dws oa +my-initiated --page 1 --limit 20", "dws oa +my-initiated --query 报销",
+		[]contract.ParamDecl{
+			{Name: "query", Property: "query"}, {Name: "page"}, {Name: "limit"},
+			{Name: "start", Property: "createTimeFrom"}, {Name: "end", Property: "createTimeTo"},
+		},
+		"dws oa +my-initiated --page 1 --limit 20", "dws oa +my-initiated --query 报销 --start 2026-11-27",
 	),
 	Flags: []shortcut.Flag{
 		{Name: "query", Type: shortcut.FlagString, Desc: "关键字搜索（可选）"},
+		{Name: "start", Type: shortcut.FlagString, Desc: "发起时间起始，" + oaListTimeFormat},
+		{Name: "end", Type: shortcut.FlagString, Desc: "发起时间截止（含当日），" + oaListTimeFormat},
 		{Name: "page", Type: shortcut.FlagInt, Desc: "分页页码（可选，默认 1）；--page 必须大于 0", Default: "1"},
 		{Name: "limit", Type: shortcut.FlagInt, Desc: "每页大小（可选，默认 20）；--limit 必须在 1-100", Default: "20"},
 	},
 	Constraints: []shortcut.Constraint{
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"start", "end"}, Description: "按上海创建日期筛选，可单传，省略时不加时间限制。无时区的日期时间按 DWS_TIMEZONE（默认上海）解释。起始不能晚于截止，纯日期截止按上海当日日末比较。"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"page"}, Description: "--page 必须大于 0"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"limit"}, Description: "--limit 必须在 1-100"},
 	},
-	Tips:     []string{`dws oa +my-initiated`, `dws oa +my-initiated --query 报销`, `dws oa +my-initiated --page 2 --limit 50`},
+	Tips:     []string{`dws oa +my-initiated`, `dws oa +my-initiated --query 报销 --start 1795708800000 --end 2026-11-30`, `dws oa +my-initiated --page 2 --limit 50`},
 	Validate: func(rt *shortcut.RuntimeContext) error { return validateOAPage(rt.Int("page"), rt.Int("limit")) },
 	Execute: func(rt *shortcut.RuntimeContext) error {
-
 		params := map[string]any{"pageNumber": float64(rt.Int("page")), "pageSize": float64(rt.Int("limit"))}
 		if query := rt.Str("query"); query != "" {
 			params["query"] = query
+		}
+		// Compare instants before reducing the bounds to OA's creation dates.
+		var start time.Time
+		if rt.Changed("start") {
+			from, err := oaApprovalListBound("start", rt.Str("start"), oaApprovalListOptions{})
+			if err != nil {
+				return err
+			}
+			start = from
+			params["createTimeFrom"] = from.In(oaPendingZone).Format(oaApprovalListDateLayout)
+		}
+		if rt.Changed("end") {
+			to, err := oaApprovalListBound("create-time-to", rt.Str("end"), oaApprovalListOptions{})
+			if err != nil {
+				return apperrors.NewValidation("--end 无效，"+oaListTimeFormat, apperrors.WithCause(err))
+			}
+			if rt.Changed("start") && start.After(to) {
+				return apperrors.NewValidation("--start 不能晚于 --end")
+			}
+			params["createTimeTo"] = to.In(oaPendingZone).Format(oaApprovalListDateLayout)
 		}
 		return oaNumberedPages(rt, "get_submitted_instances", "initiated", params, rt.Int("page"))
 	},

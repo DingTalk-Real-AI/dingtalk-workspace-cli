@@ -1416,6 +1416,65 @@ func TestDevAppRobotResultApprovalRequiredWithUnifiedAppIDAddsPublishAndConnectS
 	assertDevAppStepCommandsDoNotContain(t, steps, "secret-client")
 }
 
+func TestDevAppRobotResultApprovalRequiredWithUnifiedAppIDAndVersionIDSkipsCreateVersion(t *testing.T) {
+	rendered := runDevAppRobotResultOutput(t, map[string]any{
+		"status":        "APPROVAL_REQUIRED",
+		"taskId":        "t-approval",
+		"unifiedAppId":  "u-approval",
+		"versionId":     "v-init-1",
+		"versionStatus": "INIT",
+		"clientId":      "dingrobot123",
+		"clientSecret":  "secret-client",
+		"robotCode":     "dingrobot123",
+	})
+
+	if rendered["completionState"] != "BLOCKED_BY_VERSION_PUBLISH" ||
+		rendered["mustContinue"] != true ||
+		rendered["actionRequired"] != "submit_version_publish" ||
+		rendered["terminal"] != false {
+		t.Fatalf("top-level completion gate = %#v, want blocked version publish state", rendered)
+	}
+
+	lifecycle := devAppRenderedMap(t, rendered["lifecycle"])
+	if lifecycle["phase"] != "created_pending_publish" ||
+		lifecycle["overallComplete"] != false ||
+		lifecycle["publicUseReady"] != false ||
+		lifecycle["requiresVersionPublish"] != true ||
+		lifecycle["completionGate"] != "version_publish" {
+		t.Fatalf("lifecycle = %#v, want created_pending_publish with version_publish gate", lifecycle)
+	}
+	wantBlockingIDs := []string{"check_approval", "publish_version", "wait_release"}
+	if got := devAppStringSliceFromRendered(t, lifecycle["blockingStepIds"]); !reflect.DeepEqual(got, wantBlockingIDs) {
+		t.Fatalf("blockingStepIds = %#v, want %#v", got, wantBlockingIDs)
+	}
+
+	steps := devAppRenderedSteps(t, rendered)
+	assertDevAppStepIDAbsent(t, steps, "create_version")
+	if first := devAppRenderedMap(t, steps[0]); first["id"] != "check_approval" {
+		t.Fatalf("first step = %#v, want check_approval when versionId is present", first)
+	}
+	checkStep := devAppStepByID(t, steps, "check_approval")
+	if command, _ := checkStep["command"].(string); !strings.Contains(command, "--unified-app-id u-approval --version-id v-init-1") {
+		t.Fatalf("check_approval command = %q, want concrete unifiedAppId and versionId", command)
+	}
+	publishStep := devAppStepByID(t, steps, "publish_version")
+	if command, _ := publishStep["command"].(string); !strings.Contains(command, "--unified-app-id u-approval --version-id v-init-1") {
+		t.Fatalf("publish_version command = %q, want concrete unifiedAppId and versionId", command)
+	}
+	if dryRun, _ := publishStep["dryRunCommand"].(string); !strings.Contains(dryRun, "--version-id v-init-1") || !strings.Contains(dryRun, "--dry-run") {
+		t.Fatalf("publish_version dryRunCommand = %q, want concrete versionId and --dry-run", dryRun)
+	}
+	waitStep := devAppStepByID(t, steps, "wait_release")
+	if command, _ := waitStep["command"].(string); !strings.Contains(command, "--unified-app-id u-approval --version-id v-init-1") {
+		t.Fatalf("wait_release command = %q, want concrete unifiedAppId and versionId", command)
+	}
+	connect := devAppStepByID(t, steps, "connect_local")
+	if connect["blocking"] != false || connect["optional"] != true || connect["scope"] != "local_debug_only" {
+		t.Fatalf("connect step = %#v, want optional local debug non-blocking step", connect)
+	}
+	assertDevAppStepCommandsDoNotContain(t, steps, "secret-client")
+}
+
 func TestDevAppRobotResultWaitingAddsPollStep(t *testing.T) {
 	rendered := runDevAppRobotResultOutput(t, map[string]any{
 		"status":          "WAITING",
@@ -1434,46 +1493,43 @@ func TestDevAppRobotResultWaitingAddsPollStep(t *testing.T) {
 	}
 }
 
-func TestDevAppRobotResultSuccessAddsPublishAndConnectSteps(t *testing.T) {
-	rendered := runDevAppRobotResultOutput(t, map[string]any{
-		"status":       "SUCCESS",
-		"taskId":       "t-ok",
-		"unifiedAppId": "u-1",
-		"clientId":     "dingrobot123",
-		"clientSecret": "secret-client",
+func TestDevAppRobotResultSuccessIsReadyAndTerminalWithOptionalConnect(t *testing.T) {
+	rendered := runDevAppRobotResultSuccessOutput(t, map[string]any{
+		"status":        "SUCCESS",
+		"taskId":        "t-ok",
+		"unifiedAppId":  "u-1",
+		"versionId":     "v-release-1",
+		"versionStatus": "RELEASE",
+		"clientId":      "dingrobot123",
+		"clientSecret":  "secret-client",
 	})
 
 	lifecycle := devAppRenderedMap(t, rendered["lifecycle"])
-	if lifecycle["localConnectReady"] != true || lifecycle["requiresVersionPublish"] != true || lifecycle["publicUseReady"] != false {
-		t.Fatalf("lifecycle = %#v, want local ready, version required, public not ready", lifecycle)
+	if lifecycle["phase"] != "ready" ||
+		lifecycle["robotTaskDone"] != true ||
+		lifecycle["publicUseReady"] != true ||
+		lifecycle["requiresVersionPublish"] != false ||
+		lifecycle["overallComplete"] != true ||
+		lifecycle["localConnectReady"] != true ||
+		lifecycle["localOnlyReady"] != false {
+		t.Fatalf("lifecycle = %#v, want ready complete publicUseReady=true without version publish", lifecycle)
 	}
-	if lifecycle["overallComplete"] != false || lifecycle["completionGate"] != "version_publish" {
-		t.Fatalf("lifecycle = %#v, want robot result not complete until version publish", lifecycle)
+	if rendered["terminal"] != true {
+		t.Fatalf("terminal = %#v, want true", rendered["terminal"])
 	}
-	if rendered["completionState"] != "BLOCKED_BY_VERSION_PUBLISH" ||
-		rendered["mustContinue"] != true ||
-		rendered["actionRequired"] != "submit_version_publish" ||
-		rendered["terminal"] != false {
-		t.Fatalf("top-level completion gate = %#v, want blocked version publish state", rendered)
-	}
-	if message, _ := rendered["message"].(string); !strings.Contains(message, "线上发布/审批未完成") {
-		t.Fatalf("message = %q, want publish/approval incomplete guidance", message)
-	}
-	wantBlockingIDs := []string{"create_version", "check_approval", "publish_version", "wait_release"}
-	if got := devAppStringSliceFromRendered(t, lifecycle["blockingStepIds"]); !reflect.DeepEqual(got, wantBlockingIDs) {
-		t.Fatalf("blockingStepIds = %#v, want %#v", got, wantBlockingIDs)
+	for _, forbidden := range []string{"completionState", "mustContinue", "mustAskUser", "actionRequired"} {
+		if _, exists := rendered[forbidden]; exists {
+			t.Fatalf("SUCCESS result must not set %s: %#v", forbidden, rendered)
+		}
 	}
 	steps := devAppRenderedSteps(t, rendered)
-	if first := devAppRenderedMap(t, steps[0]); first["id"] == "resolve_unified_app" {
-		t.Fatalf("first step = %#v, did not expect resolve step when unifiedAppId is present", first)
+	if len(steps) != 1 {
+		t.Fatalf("steps = %#v, want only optional connect_local step", steps)
 	}
-	create := devAppStepByID(t, steps, "create_version")
-	if create["blocking"] != true {
-		t.Fatalf("create blocking = %#v, want true", create["blocking"])
-	}
-	if command, _ := create["command"].(string); !strings.Contains(command, "--unified-app-id u-1") {
-		t.Fatalf("create command = %q, want concrete unifiedAppId", command)
-	}
+	assertDevAppStepIDAbsent(t, steps, "create_version")
+	assertDevAppStepIDAbsent(t, steps, "check_approval")
+	assertDevAppStepIDAbsent(t, steps, "publish_version")
+	assertDevAppStepIDAbsent(t, steps, "wait_release")
 	connect := devAppStepByID(t, steps, "connect_local")
 	if connect["blocking"] != false || connect["optional"] != true || connect["scope"] != "local_debug_only" {
 		t.Fatalf("connect step = %#v, want optional local debug non-blocking step", connect)
@@ -1487,41 +1543,44 @@ func TestDevAppRobotResultSuccessAddsPublishAndConnectSteps(t *testing.T) {
 	assertDevAppStepCommandsDoNotContain(t, steps, "secret-client")
 }
 
-func TestDevAppRobotResultSuccessWithoutUnifiedAppIDBlocksForUserInput(t *testing.T) {
-	rendered := runDevAppRobotResultOutput(t, map[string]any{
+func TestDevAppRobotResultSuccessWithoutUnifiedAppIDStillSucceedsForLegacyServer(t *testing.T) {
+	rendered := runDevAppRobotResultSuccessOutput(t, map[string]any{
 		"status":       "SUCCESS",
 		"taskId":       "t-ok",
 		"clientId":     "dingrobot123",
 		"clientSecret": "secret-client",
 	})
 
-	if rendered["completionState"] != "BLOCKED_BY_MISSING_UNIFIED_APP_ID" ||
-		rendered["mustAskUser"] != true ||
-		rendered["actionRequired"] != "provide_unified_app_id" ||
-		rendered["terminal"] != false {
-		t.Fatalf("top-level completion gate = %#v, want missing unifiedAppId gate", rendered)
+	if rendered["terminal"] != true {
+		t.Fatalf("terminal = %#v, want true", rendered["terminal"])
+	}
+	for _, forbidden := range []string{"completionState", "mustContinue", "mustAskUser", "actionRequired"} {
+		if _, exists := rendered[forbidden]; exists {
+			t.Fatalf("legacy SUCCESS result must not set %s: %#v", forbidden, rendered)
+		}
 	}
 	lifecycle := devAppRenderedMap(t, rendered["lifecycle"])
-	if lifecycle["overallComplete"] != false || lifecycle["completionGate"] != "provide_unified_app_id" {
-		t.Fatalf("lifecycle = %#v, want robot result blocked on unifiedAppId", lifecycle)
-	}
-	wantBlockingIDs := []string{"provide_unified_app_id"}
-	if got := devAppStringSliceFromRendered(t, lifecycle["blockingStepIds"]); !reflect.DeepEqual(got, wantBlockingIDs) {
-		t.Fatalf("blockingStepIds = %#v, want %#v", got, wantBlockingIDs)
+	if lifecycle["phase"] != "ready" ||
+		lifecycle["overallComplete"] != true ||
+		lifecycle["publicUseReady"] != true ||
+		lifecycle["requiresVersionPublish"] != false ||
+		lifecycle["localConnectReady"] != true ||
+		lifecycle["localOnlyReady"] != false {
+		t.Fatalf("lifecycle = %#v, want complete ready state even without unifiedAppId", lifecycle)
 	}
 	steps := devAppRenderedSteps(t, rendered)
-	first := devAppRenderedMap(t, steps[0])
-	if first["id"] != "provide_unified_app_id" || first["blocking"] != true {
-		t.Fatalf("first step = %#v, want blocking provide_unified_app_id", first)
+	if len(steps) != 1 {
+		t.Fatalf("steps = %#v, want only optional connect_local step", steps)
 	}
-	assertDevAppStepIDAbsent(t, steps, "resolve_unified_app")
+	assertDevAppStepIDAbsent(t, steps, "provide_unified_app_id")
 	assertDevAppStepIDAbsent(t, steps, "create_version")
 	assertDevAppStepIDAbsent(t, steps, "publish_version")
-	assertDevAppStepCommandsDoNotContain(t, steps, "dws dev app list --app-key")
-	assertDevAppStepCommandsDoNotContain(t, steps, "dws dev app version create")
 	connect := devAppStepByID(t, steps, "connect_local")
 	if connect["blocking"] != false || connect["optional"] != true || connect["scope"] != "local_debug_only" {
 		t.Fatalf("connect step = %#v, want optional local debug non-blocking step", connect)
+	}
+	if command, _ := connect["command"].(string); !strings.Contains(command, "--robot-client-id dingrobot123") {
+		t.Fatalf("connect command = %q, want fallback --robot-client-id", command)
 	}
 	assertDevAppStepCommandsDoNotContain(t, steps, "secret-client")
 }
@@ -1610,6 +1669,47 @@ func runDevAppRobotResultOutput(t *testing.T, result map[string]any) map[string]
 	}
 	if env.Meta.Operation.ID == "" || env.Meta.Operation.State == "" || env.Meta.Operation.NextCommand == "" {
 		t.Fatalf("pending operation = %+v, want id/state/next_command", env.Meta.Operation)
+	}
+	return env.Data
+}
+
+func runDevAppRobotResultSuccessOutput(t *testing.T, result map[string]any) map[string]any {
+	t.Helper()
+	runner := &devAppResponseRunner{
+		response: map[string]any{
+			"content": map[string]any{
+				"success":   true,
+				"errorCode": nil,
+				"errorMsg":  nil,
+				"result":    result,
+			},
+		},
+	}
+	root := newDevAppTestRoot(runner)
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs([]string{"dev", "app", "robot", "result", "--task-id", "t-1", "--format", "json"})
+
+	if err := corecmd.ExecuteForTest(root); err != nil {
+		t.Fatalf("Execute() error = %v\noutput:\n%s", err, out.String())
+	}
+	var env struct {
+		OK      bool           `json:"ok"`
+		Outcome string         `json:"outcome"`
+		Data    map[string]any `json:"data"`
+		Meta    *struct {
+			Operation any `json:"operation"`
+		} `json:"meta"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &env); err != nil {
+		t.Fatalf("json.Unmarshal() error = %v\noutput:\n%s", err, out.String())
+	}
+	if !env.OK || env.Outcome != "success" || env.Data == nil {
+		t.Fatalf("success envelope = %+v, want ok:true outcome:success with data", env)
+	}
+	if env.Meta != nil && env.Meta.Operation != nil {
+		t.Fatalf("success envelope must not include meta.operation: %+v", env.Meta.Operation)
 	}
 	return env.Data
 }

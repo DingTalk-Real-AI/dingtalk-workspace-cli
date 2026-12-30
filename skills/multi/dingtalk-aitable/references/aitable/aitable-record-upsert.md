@@ -2,7 +2,7 @@
 
 使用 `+record-upsert` 时，记录回读可能返回 `verified_with_projection`。按[记录写入回执](../aitable-record-ops.md)转述不可逐值证实的字段与警告，保留原回执。
 
-按 `recordId` 是否存在，自动把入参拆分到 update 链路或 create 链路：批次混合"已存在改 + 新出现建"时用，省掉客户端按 ID 分批的逻辑。
+更新行用非空字符串 `recordId` 指定目标，不能用 `id` 或 `record_id` 代替。新增行省略 `recordId`。两种行可在同一批次提交。
 
 ## 命令
 
@@ -33,7 +33,7 @@ dws aitable record upsert \
 }
 ```
 
-`cells` 支持 fieldId 或当前表内唯一字段名，推荐 fieldId，字段名须精确匹配。带 `recordId` 的更新项中，省略字段或传 `null` 都保留原值。普通文本用 `""` 清空，附件用 `[]` 清空。字段取值格式见 [aitable-cell-value.md](./aitable-cell-value.md)。
+`cells` 支持 fieldId 或当前表内唯一字段名，推荐 fieldId，字段名须精确匹配。创建项的 cells 至少有一个字段值非 null。带 `recordId` 的更新项中，省略字段或传 `null` 都保留原值。普通文本用 `""` 清空，附件用 `[]` 清空。字段取值格式见 [aitable-cell-value.md](./aitable-cell-value.md)。
 
 ## 返回结构
 
@@ -84,7 +84,7 @@ dws aitable record upsert --base-id BASE --table-id TBL --records-file ./batch.j
 | 确定全是更新（共享同一 cells） | `record batch-update` |
 | **不确定有没有，按 recordId 自动分流** | `record upsert`（本命令） |
 
-`record upsert` 的 `--records` 入参格式与 `record update` 完全相同，唯一差别是 `recordId` 字段在 upsert 里是可选的。如果批次确定全是更新或全是新建，用专用命令更清晰；批次混合时（典型场景：定时同步外部数据，源里既有已存在的也有新出现的），用 upsert。
+混合批次用 `record upsert`。更新行必须用非空字符串 `recordId` 指定目标，字段值为 `null` 时保留原值。创建行省略 `recordId`，且 `cells` 至少包含一个非 `null` 的字段值。
 
 ## 注意事项
 

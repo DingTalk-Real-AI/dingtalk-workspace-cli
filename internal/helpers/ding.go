@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/dingreceipt"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 )
 
@@ -331,6 +332,66 @@ func newDingCommand() *cobra.Command {
 		},
 	}
 
+	// ── confirm: 以登录身份确认收到 DING ────────────────────────
+
+	dingMessageConfirmCmd := &cobra.Command{
+		Use:   "confirm",
+		Short: "确认收到 DING 消息",
+		Long: `以当前登录用户身份确认收到指定 DING 消息。操作者由登录身份决定，无需传用户 ID。
+openDingId 从 dws ding message list 输出取得。重复确认幂等成功，确认人数只计一次；
+确认结果对发送人可见（ding message receiver-status 可查）。纯发送者或仅抄送者不是
+接收人，服务端会拒绝（FORBIDDEN）且原状态不变。`,
+		Example: `  dws ding message confirm --ding-id <openDingId>
+  # 查询 openDingId: dws ding message list --type UNREAD
+  dws ding message confirm --ding-id <openDingId> --dry-run`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := validateRequiredFlags(cmd, "ding-id"); err != nil {
+				return err
+			}
+			dingID := strings.TrimSpace(mustGetFlag(cmd, "ding-id"))
+			if dingID == "" {
+				return apperrors.NewValidation("openDingId 不能为空")
+			}
+			params := map[string]any{"openDingId": dingID}
+			if deps.Caller.DryRun() {
+				return CallMCPToolOnServerContext(cmd.Context(), "im", "confirm_ding", params)
+			}
+			raw, err := CallMCPToolDataOnServer(cmd.Context(), "im", "confirm_ding", params)
+			if err != nil {
+				return err
+			}
+			data, _ := raw.(map[string]any)
+			if err := dingreceipt.ValidateConfirm(data, "im/confirm_ding", dingID); err != nil {
+				return err
+			}
+			data["result"] = map[string]any{"openDingId": dingID, "confirmed": true}
+			return deps.Out.PrintJSON(data)
+		},
+	}
+	DeclareLeafMetadata(dingMessageConfirmCmd, LeafSpec{
+		Safety: contract.SafetySpec{
+			Effect: "write", Risk: "medium", Confirmation: "not_required", Idempotency: "idempotent",
+		},
+		Contract: LeafContract{
+			Identity: contract.ToolIdentitySpec{
+				ProductID: "im", Name: "confirm_ding", CanonicalPath: "im.confirm_ding",
+				CLIPath: "ding message confirm", PrimaryCLIPath: "ding message confirm",
+			},
+			Description: dingMessageConfirmCmd.Short,
+			Selection: contract.SelectionSpec{
+				AgentSummary: "以登录身份确认收到单条 DING，发送人可见确认结果",
+				UseWhen:      []string{"已从未读列表取得 openDingId，且本人明确要求确认收到"},
+				AvoidWhen:    []string{"仅查看 DING 或查询确认状态时使用 list 或 receiver-status"},
+				Examples:     []string{"dws ding message confirm --ding-id <OPEN_DING_ID> --dry-run"},
+			},
+			Interface: &contract.InterfaceSpec{
+				Mode: "mcp", Availability: "available",
+				Ref: &contract.InterfaceRefSpec{ProductID: "im", RPCName: "confirm_ding"},
+			},
+			Parameters: []contract.ParamDecl{{Name: "ding-id", Property: "openDingId"}},
+		},
+	})
+
 	// ── send-personal: 以用户身份发送 DING ──────────────────────
 
 	dingMessageSendPersonalCmd := &cobra.Command{
@@ -442,6 +503,8 @@ func newDingCommand() *cobra.Command {
 	dingMessageListCmd.Flags().String("type", "ALL", "消息类型: ALL / UNREAD / SEND / NEW_COMMENT / DELETED（必填，服务端不接受空值；默认 ALL 全部）")
 	dingMessageReceiverStatusCmd.Flags().String("ding-id", "", "DING 消息 openDingId (必填)")
 	_ = dingMessageReceiverStatusCmd.MarkFlagRequired("ding-id")
+	dingMessageConfirmCmd.Flags().String("ding-id", "", "DING 消息 openDingId (必填，从 ding message list 输出取得)")
+	_ = dingMessageConfirmCmd.MarkFlagRequired("ding-id")
 	dingMessageSendPersonalCmd.Flags().String("users", "", "接收者 openDingTalkId 列表，逗号分隔 (必填)")
 	_ = dingMessageSendPersonalCmd.MarkFlagRequired("users")
 	dingMessageSendPersonalCmd.Flags().String("content", "", "DING 内容 (必填)")
@@ -458,7 +521,7 @@ func newDingCommand() *cobra.Command {
 	_ = dingMessageSendByMessageCmd.MarkFlagRequired("users")
 	dingMessageSendByMessageCmd.Flags().String("type", "app", "提醒类型: app/sms/call (默认 app)")
 	dingMessageSendByMessageCmd.Flags().String("uuid", "", "幂等唯一标识（可选，不传由服务端生成）")
-	dingMessageCmd.AddCommand(dingMessageSendCmd, dingMessageRecallCmd, dingMessageListCmd, dingMessageReceiverStatusCmd, dingMessageSendPersonalCmd, dingMessageRecallPersonalCmd, dingMessageSendByMessageCmd)
+	dingMessageCmd.AddCommand(dingMessageSendCmd, dingMessageRecallCmd, dingMessageListCmd, dingMessageReceiverStatusCmd, dingMessageConfirmCmd, dingMessageSendPersonalCmd, dingMessageRecallPersonalCmd, dingMessageSendByMessageCmd)
 	root.AddCommand(dingMessageCmd)
 	return root
 }

@@ -3,13 +3,18 @@ package helpers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"regexp"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/i18n"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/spf13/cobra"
 )
@@ -190,12 +195,155 @@ func runAitablePsql(cmd *cobra.Command, _ []string) error {
 	}
 	data, err := callAitablePsqlTool(cmd.Context(), toolName, toolArgs)
 	if err != nil {
+		if toolName == "otable_pg_execute" {
+			return diagnosePgQuery(cmd.Context(), baseID, sql, err)
+		}
 		return err
 	}
 	if err := render(io.Discard, data); err != nil {
 		return apperrors.NewInternal(fmt.Sprintf("%s returned invalid data: %v", toolName, err), apperrors.WithCause(err))
 	}
 	return output.StoreResult(cmd.Context(), output.Success(data, output.WithTablePresentation(render)))
+}
+
+type pgDiagnosticKey struct{}
+
+// IsAitablePsqlDiagnostic limits non-interactive, single-attempt execution to
+// the two metadata reads issued after a failed query. Explicit -l/-t are unmarked.
+func IsAitablePsqlDiagnostic(ctx context.Context, product, tool string) bool {
+	return product == "aitable" && (tool == "otable_pg_list_tables" || tool == "otable_pg_describe_table") &&
+		ctx.Value(pgDiagnosticKey{}) == true
+}
+
+var pgQueryError = regexp.MustCompile(`(?i)\b(?:invalid (?:postgresql|sql) query|(sql syntax error|syntax error at or near)|(?:column|relation) "[^"]+" does not exist)\b`)
+
+// Keep strings, comments and quoted identifiers intact so a FROM inside them
+// cannot select a table. Only infer a column for a simple SELECT projection.
+var pgToken = regexp.MustCompile(`(?s)--[^\r\n]*|/\*.*?\*/|'(?:''|[^'])*'|"(?:""|[^"])*"|[\pL_][\pL\pN_$]*|\S`)
+var pgIdentifier = regexp.MustCompile(`^["\pL_]`)
+
+func pgQueryNames(sql string) (table, column string, keywordTypo bool) {
+	tokens := pgToken.FindAllString(sql, -1)
+	tokens = slices.DeleteFunc(tokens, func(s string) bool {
+		return strings.HasPrefix(s, "--") || strings.HasPrefix(s, "/*")
+	})
+	for i, token := range tokens {
+		if !strings.EqualFold(token, "from") || i+1 == len(tokens) || !pgIdentifier.MatchString(tokens[i+1]) {
+			continue
+		}
+		if i == 2 && strings.EqualFold(tokens[0], "select") && pgIdentifier.MatchString(tokens[1]) {
+			column = tokens[1]
+		}
+		// A missing letter in the leading SELECT or in WHERE immediately
+		// before a comparison is a useful signal. A table alias alone isn't.
+		keywordTypo = i == 2 && pgMissingLetter(tokens[0], "select") ||
+			i+4 < len(tokens) && pgMissingLetter(tokens[i+2], "where") && strings.Contains("=<>!", tokens[i+4])
+		return tokens[i+1], column, keywordTypo
+	}
+	return "", "", false
+}
+
+func pgMissingLetter(word, keyword string) bool {
+	for i := range keyword {
+		if strings.EqualFold(word, keyword[:i]+keyword[i+1:]) {
+			return true
+		}
+	}
+	return false
+}
+
+func pgNameMatches(token, name string) bool {
+	if strings.HasPrefix(token, `"`) {
+		return token == `"`+strings.ReplaceAll(name, `"`, `""`)+`"`
+	}
+	return strings.EqualFold(token, name)
+}
+
+// Never retry the SQL. Build the diagnostic only from names on the same Base,
+// and leave the original error untouched if either metadata lookup fails.
+func diagnosePgQuery(ctx context.Context, baseID, sql string, err error) error {
+	var api *apperrors.Error
+	if ctx.Err() != nil || !errors.As(err, &api) || (api.Category != apperrors.CategoryAPI && api.Category != apperrors.CategoryValidation) {
+		return err
+	}
+	// Only the syntax alternatives capture a subgroup. A missing column
+	// (even one named "syntax error") must not be classified as syntax.
+	match := pgQueryError.FindStringSubmatch(api.Message)
+	if match == nil {
+		return err
+	}
+	ctx = context.WithValue(ctx, pgDiagnosticKey{}, true)
+	data, lookupErr := callAitablePsqlTool(ctx, "otable_pg_list_tables", map[string]any{"baseId": baseID})
+	tables, ok := data.([]any)
+	if lookupErr != nil || !ok {
+		return err
+	}
+	table, column, keywordTypo := pgQueryNames(sql)
+	names := make([]string, 0, len(tables))
+	var matched, tableID string
+	for _, item := range tables {
+		row, _ := item.(map[string]any)
+		name, _ := row["tableName"].(string)
+		id, _ := row["tableId"].(string)
+		if strings.TrimSpace(name) == "" || strings.TrimSpace(id) == "" {
+			return err
+		}
+		names = append(names, name)
+		if pgNameMatches(table, name) {
+			if tableID != "" {
+				return err // Ambiguous name. Do not guess a table ID.
+			}
+			matched, tableID = name, id
+		}
+	}
+
+	diagnostic := map[string]any{"available_tables": names}
+	check, hint := "metadata", i18n.T("请核对表名和列名。")
+	if keywordTypo || match[1] != "" {
+		check, hint = "syntax", i18n.T("请检查 SQL 关键字和语法。")
+	}
+	switch {
+	case table != "" && tableID == "":
+		check, hint = "table", i18n.T("请核对 FROM 中的表名。")
+	case tableID != "":
+		columns := pgColumnNames(ctx, baseID, tableID, matched)
+		if columns == nil {
+			return err
+		}
+		diagnostic["matched_table"], diagnostic["available_columns"] = matched, columns
+		if column != "" && !slices.ContainsFunc(columns, func(name string) bool { return pgNameMatches(column, name) }) {
+			check, hint = "column", i18n.T("请核对 SELECT 中的列名。")
+		}
+		hint += " " + i18n.Tf("表 %q 的可用列名 %q。", matched, columns)
+	}
+	diagnostic["check"] = check
+	enriched := *api
+	enriched.Details = make(map[string]any, len(api.Details)+1)
+	maps.Copy(enriched.Details, api.Details)
+	enriched.Details["psql"] = diagnostic
+	enriched.Hint = strings.TrimSpace(api.Hint + " " + hint + " " + i18n.Tf("可用表名 %q。", names))
+	return &enriched
+}
+
+func pgColumnNames(ctx context.Context, baseID, tableID, tableName string) []string {
+	data, err := callAitablePsqlTool(ctx, "otable_pg_describe_table", map[string]any{
+		"baseId": baseID, "tableId": tableID, "allProperties": true,
+	})
+	schema, _ := data.(map[string]any)
+	columns, ok := schema["columns"].([]any)
+	if err != nil || !ok || schema["tableId"] != tableID || schema["tableName"] != tableName {
+		return nil
+	}
+	names := make([]string, 0, len(columns))
+	for _, item := range columns {
+		column, _ := item.(map[string]any)
+		name, _ := column["columnName"].(string)
+		if strings.TrimSpace(name) == "" {
+			return nil
+		}
+		names = append(names, name)
+	}
+	return names
 }
 
 func callAitablePsqlTool(ctx context.Context, toolName string, args map[string]any) (any, error) {

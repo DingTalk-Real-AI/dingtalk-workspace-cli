@@ -19,11 +19,15 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
+	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
@@ -303,6 +307,105 @@ func TestCrossPlatformCoverageAIMessageTag(t *testing.T) {
 			t.Fatalf("clawType unexpectedly present with --ai-tag=false: %#v", send.args)
 		}
 	})
+}
+
+func TestCrossPlatformCoverageSmartChatContentFile(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	t.Chdir(t.TempDir())
+	const body = "@./other.md\n\n**第二行**\n"
+	for _, name := range []string{"msg.md", "notice", "张三 你好", "文件 名.md", outside} {
+		if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	invalid := []string{
+		"@./missing", "@./missing.md", "@dir/msg.txt", "@report.md", "@../outside.md", "@/tmp/msg.md",
+		"@./missing file.md", "@/tmp/file with space.md", "@../outside file.md", "@~/missing file.md",
+		`@.\missing file.md`, `@..\escape file.md`, `@~\missing file.md`,
+		`@C:\工作 目录\msg.md`, `@c:/工作 目录/msg.md`, `@\root file.md`, `@\\server\share name\msg.md`,
+		"@./msg.md ", "@ ./msg.md", "@.\\msg.md\t", " \n\t",
+	}
+	if strings.IndexFunc(outside, unicode.IsSpace) < 0 {
+		invalid = append(invalid, "@"+outside)
+	}
+	for _, link := range []string{"link.md", "./outside link.md"} {
+		if err := os.Symlink(outside, link); err == nil {
+			invalid = append(invalid, "@"+link)
+		} else {
+			t.Logf("symlink unavailable: %v", err)
+		}
+	}
+	for _, target := range [][]string{{"+dm", "--to", "张三"}, {"+send-to-group", "--group", "项目冲刺"}} {
+		t.Run(target[0], func(t *testing.T) {
+			run := func(flag, value string, dry bool) (*platformCoverageCaller, string, error) {
+				t.Helper()
+				fake := &platformCoverageCaller{dry: dry}
+				helpers.InitDepsForTest(t, fake)
+				root := newPlatformCoverageRoot()
+				var out bytes.Buffer
+				root.SetOut(&out)
+				helpers.GetFormatter().SetWriters(&out, io.Discard)
+				args := append([]string{"chat"}, target...)
+				args = append(args, flag, value, "--yes")
+				if dry {
+					args = append(args, "--dry-run")
+				}
+				root.SetArgs(args)
+				err := corecmd.ExecuteForTest(root)
+				return fake, out.String(), err
+			}
+			for _, tc := range []struct{ flag, value, want string }{
+				{"--content", "@./msg.md", body},
+				{"--content", "@./文件 名.md", body},
+				{"--content", `@.\文件 名.md`, body},
+				{"--content", `@张三 请看 C:\工作 目录`, `@张三 请看 C:\工作 目录`},
+				{"--content", "@文件 名.md", "@文件 名.md"},
+				{"--content", "@./a\nb", "@./a\nb"},
+				{"--content", "@./a\rb", "@./a\rb"},
+				{"--content", "@./https://example.com/doc", "@./https://example.com/doc"},
+				{"--content", "@msg.md", body},
+				{"--text", "@msg.md", body},
+				{"--content", "@./notice", body},
+				{"--content", "@notice", "@notice"},
+				{"--content", "@张三 你好", "@张三 你好"},
+				{"--content", "@张三 请看 https://example.com/doc", "@张三 请看 https://example.com/doc"},
+				{"--content", "@张三 12/23 复盘", "@张三 12/23 复盘"},
+				{"--content", "@https://example.com/msg.md", "@https://example.com/msg.md"},
+				{"--content", "@msg.md ", "@msg.md "},
+				{"--content", " @msg.md", " @msg.md"},
+				{"--text", "@msg.md\t", "@msg.md\t"},
+				{"--content", "@./msg.md\n", "@./msg.md\n"},
+				{"--content", "  普通正文  ", "  普通正文  "},
+				{"--content", "\n  第一行\n第二行  \n", "\n  第一行\n第二行  \n"},
+				{"--text", "  https://example.com/doc  ", "  https://example.com/doc  "},
+			} {
+				dry, out, err := run(tc.flag, tc.value, true)
+				if err != nil || len(dry.calls) != 1 || dry.calls[0].tool == "send_personal_message" {
+					t.Fatalf("preview %q: err=%v calls=%v", tc.value, err, dry.calls)
+				}
+				var preview struct {
+					Arguments map[string]any `json:"arguments"`
+				}
+				if err := json.Unmarshal([]byte(out), &preview); err != nil {
+					t.Fatalf("preview: %v (%s)", err, out)
+				}
+				sent, _, err := run(tc.flag, tc.value, false)
+				if err != nil || len(sent.calls) != 2 || sent.calls[1].tool != "send_personal_message" {
+					t.Fatalf("send %q: err=%v calls=%v", tc.value, err, sent.calls)
+				}
+				args := sent.calls[1].args
+				if smartPrimaryPayloadValue(t, args, "content") != tc.want || preview.Arguments["content"] != args["content"] {
+					t.Fatalf("%q: preview=%v sent=%v", tc.value, preview.Arguments, args)
+				}
+			}
+			for _, value := range invalid {
+				fake, _, err := run("--content", value, false)
+				if apperrors.ExitCode(err) != 3 || len(fake.calls) != 0 {
+					t.Errorf("%q: want validation before lookup, got err=%v calls=%v", value, err, fake.calls)
+				}
+			}
+		})
+	}
 }
 
 func TestCrossPlatformCoverageBroadcastDryRunPublishesExecutablePlan(t *testing.T) {

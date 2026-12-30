@@ -390,10 +390,16 @@ func recordID(record map[string]any) string {
 }
 
 func verifyRecordCells(record map[string]any, expected map[string]any, fieldTypes map[string]string) error {
-	return compareRecordCells(record, expected, fieldTypes, nil)
+	return compareRecordCells(record, expected, fieldTypes, nil, recordCellComparison{equal: recordCellValueEqual})
 }
 
-func compareRecordCells(record, expected map[string]any, fieldTypes map[string]string, projected *[]string) error {
+type recordCellComparison struct {
+	equal   func(got, want any, fieldType string) bool
+	project func(got, want any, fieldType string) bool
+	missing func(want any, fieldType string) bool
+}
+
+func compareRecordCells(record, expected map[string]any, fieldTypes map[string]string, projected *[]string, comparison recordCellComparison) error {
 	var fields []string
 	actual, ok := record["cells"].(map[string]any)
 	if !ok {
@@ -409,10 +415,13 @@ func compareRecordCells(record, expected map[string]any, fieldTypes map[string]s
 			if strings.EqualFold(fieldType, "text") && isEmptyRecordText(want) {
 				continue
 			}
+			if comparison.missing != nil && comparison.missing(want, fieldType) {
+				continue
+			}
 			return &recordReadbackMismatchError{fieldID: fieldID}
 		}
-		if !recordCellValueEqual(got, want, fieldType) {
-			if projected != nil && projectedRecordValue(got, want, fieldType) {
+		if !comparison.equal(got, want, fieldType) {
+			if projected != nil && comparison.project(got, want, fieldType) {
 				fields = append(fields, fieldID)
 				continue
 			}
@@ -618,7 +627,13 @@ func (r *recordFieldTypeResolver) verify(record map[string]any, expected map[str
 }
 
 func (r *recordFieldTypeResolver) compare(record, expected map[string]any, projected *[]string) error {
-	exactErr := verifyRecordCells(record, expected, nil)
+	return r.compareWith(record, expected, projected, recordCellComparison{
+		equal: recordCellValueEqual, project: projectedRecordValue,
+	})
+}
+
+func (r *recordFieldTypeResolver) compareWith(record, expected map[string]any, projected *[]string, comparison recordCellComparison) error {
+	exactErr := compareRecordCells(record, expected, nil, nil, comparison)
 	attachment := len(recordAttachmentFields([]map[string]any{{"cells": expected}})) > 0
 	if (exactErr == nil && !attachment) || !recordCellsMayNeedFields(record, expected) {
 		return exactErr
@@ -636,7 +651,7 @@ func (r *recordFieldTypeResolver) compare(record, expected map[string]any, proje
 			return &recordMetadataError{fmt.Errorf("cannot establish attachment type for field %s", fieldID)}
 		}
 	}
-	return compareRecordCells(record, canonical, fieldTypes, projected)
+	return compareRecordCells(record, canonical, fieldTypes, projected, comparison)
 }
 
 // Only verification expectations are rewritten. Writes retain the server's

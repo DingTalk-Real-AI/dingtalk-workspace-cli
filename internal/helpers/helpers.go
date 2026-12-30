@@ -318,6 +318,11 @@ func resolveCompatibleToolServer(ctx context.Context, serverID, toolName string)
 	if serverID != "aitable-helper" || deps == nil || deps.Caller == nil {
 		return serverID, nil
 	}
+	if ctx != nil {
+		if checked, ok := ctx.Value(checkedFormWriteRoute{toolName}).(string); ok {
+			return checked, nil
+		}
+	}
 	resolver, ok := deps.Caller.(compatibleToolRouteResolver)
 	if !ok {
 		return serverID, nil
@@ -1096,6 +1101,10 @@ func businessErrorDetails(body map[string]any) map[string]any {
 	if !ok {
 		return nil
 	}
+	return businessErrorDetailsFromMap(raw)
+}
+
+func businessErrorDetailsFromMap(raw map[string]any) map[string]any {
 	details := make(map[string]any, 3)
 	if capability, ok := raw["capability"].(string); ok && strings.TrimSpace(capability) != "" {
 		details["capability"] = strings.TrimSpace(capability)

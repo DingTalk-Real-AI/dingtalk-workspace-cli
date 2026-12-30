@@ -20,6 +20,7 @@ import (
 
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	messagecrypto "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/msgcrypto/message"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/doc"
 )
 
 // Match an explicit rejection of robotCode itself, not an unrelated invalid
@@ -409,7 +410,11 @@ func newServerFailureAPIError(
 	case apperrors.CategoryInternal:
 		newError = apperrors.NewInternal
 	}
-	return newError(message, opts...)
+	err := newError(message, opts...)
+	if serverKey == "doc" && tool == "submit_export_job" && len(content) > 0 && content[0] != nil {
+		return doc.WithExportSubmissionResponse(err, content[0], fallbackReason == "mcp_tool_error")
+	}
+	return err
 }
 
 func appendUniqueServerFailureActions(actions []string, additions ...string) []string {

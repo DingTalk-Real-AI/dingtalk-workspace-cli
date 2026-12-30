@@ -12,7 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/aitableprotocol"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/i18n"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/transport"
 	"github.com/spf13/cobra"
 )
@@ -46,7 +48,10 @@ func callAitableCreateWithWait(cmd *cobra.Command, tool string, args map[string]
 	if cmd.Flags().Changed("wait-timeout") && !wait {
 		return apperrors.NewValidation("--wait-timeout requires --wait")
 	}
-	if !wait || deps.Caller.DryRun() {
+	// Field creation and form question creation share create_fields. Its success
+	// envelope can contain only rejected items, even without --wait. Keep the
+	// original no-wait path for create_table and never poll a preview.
+	if (!wait && tool != "create_fields") || deps.Caller.DryRun() {
 		return callMCPToolContext(cmd.Context(), tool, args)
 	}
 	if err := cmd.Context().Err(); err != nil {
@@ -64,47 +69,81 @@ func callAitableCreateWithWait(cmd *cobra.Command, tool string, args map[string]
 		tableID, _ = data["tableId"].(string)
 	}
 	ids := []string{}
+	expected := fields
+	batchStatus := "success"
 	var receiptErr error
 	if strings.TrimSpace(tableID) == "" {
 		receiptErr = fmt.Errorf("creation receipt has no tableId")
 	} else if tool == "create_fields" {
-		ids, receiptErr = aitableCreatedFieldIDs(data, len(fields))
+		var indexes []int
+		ids, indexes, receiptErr = aitableCreatedFieldIDs(data, len(fields))
+		expected = make([]any, 0, len(indexes))
+		for _, index := range indexes {
+			expected = append(expected, fields[index])
+		}
+		if results, _ := data["results"].([]any); len(results) == len(fields) {
+			batchStatus = aitableprotocol.CreateFieldsBatchStatus(data)
+		}
 	}
-	if receiptErr == nil {
+	var readErr error
+	if wait && (receiptErr == nil || (len(ids) > 0 && len(expected) == len(ids))) {
 		ctx, cancel := context.WithTimeout(cmd.Context(), time.Duration(seconds)*time.Second)
 		defer cancel()
-		receiptErr = waitAitableCreatedFields(ctx, baseID, tableID, ids, fields)
+		readErr = waitAitableCreatedFields(ctx, baseID, tableID, ids, expected)
+		if readErr != nil {
+			receiptErr = readErr
+		} else {
+			// This observation only covers acknowledged IDs. Keep the upstream results.
+			data["readiness"] = map[string]any{"status": "observed", "consecutiveReads": 2}
+		}
+	}
+	if batchStatus == "failed" || batchStatus == "partial" || batchStatus == "unknown" || (!wait && batchStatus == "pending") {
+		details := map[string]any{"receipt": receipt, "batchStatus": batchStatus, "fieldIds": ids}
+		// Only an attempted --wait has a readback diagnostic. Keep the batch
+		// failure and all acknowledged IDs even when that independent read failed.
+		if readErr != nil {
+			addCreateReadbackFailure(details, readErr)
+		}
+		return apperrors.NewAPI(i18n.T("批量创建未全部成功，请查看逐项回执"),
+			apperrors.WithReason("create_fields_"+batchStatus),
+			apperrors.WithExecutionStarted(batchStatus != "failed"), apperrors.WithRetryable(false),
+			apperrors.WithHint(i18n.T("有 fieldId 的项可使用 field get 只读核对；保留未知或未尝试项的原始状态")),
+			apperrors.WithDetails(details))
 	}
 	if receiptErr != nil {
 		details := map[string]any{
 			"receipt": receipt, "baseId": baseID, "tableId": tableID,
-			"fieldIds": ids, "readiness": "unconfirmed", "readbackError": receiptErr.Error(),
+			"fieldIds": ids,
 		}
-		var readback *apperrors.Error
-		if errors.As(receiptErr, &readback) {
-			details["readbackDiagnostics"] = map[string]any{
-				"category": readback.Category, "reason": readback.Reason,
-				"server_error_code": readback.ServerDiag.ServerErrorCode, "trace_id": readback.ServerDiag.TraceID,
-			}
-		} else {
-			var raw apperrors.RawStderrError
-			if errors.As(receiptErr, &raw) {
-				diag := transport.ExtractServerDiagnostics([]byte(raw.RawStderr()))
-				details["readbackDiagnostics"] = map[string]any{
-					"exit_code": apperrors.ExitCode(receiptErr), "server_error_code": diag.ServerErrorCode, "trace_id": diag.TraceID,
-				}
-			}
-		}
+		addCreateReadbackFailure(details, receiptErr)
 		return apperrors.NewAPI("创建已发起，但字段结构尚未确认可读；不要重复创建",
 			apperrors.WithReason("create_readback_unconfirmed"),
 			apperrors.WithExecutionStarted(true), apperrors.WithRetryable(false),
 			apperrors.WithHint("保留 receipt；使用 field get 核对已有 tableId/fieldId；缺失 ID 时先用 table get 查目录，禁止自动重放创建"),
 			apperrors.WithDetails(details))
 	}
-	// Keep the legacy MCP envelope and its verificationStatus intact. Readiness
-	// is an additive client observation, not a replacement for server truth.
-	data["readiness"] = map[string]any{"status": "observed", "consecutiveReads": 2}
 	return renderAitableReceipt(tool, receipt)
+}
+
+func addCreateReadbackFailure(details map[string]any, receiptErr error) {
+	details["readiness"] = "unconfirmed"
+	details["readbackError"] = receiptErr.Error()
+	var readback *apperrors.Error
+	if errors.As(receiptErr, &readback) {
+		details["readbackDiagnostics"] = map[string]any{
+			"category": readback.Category, "reason": readback.Reason,
+			"server_error_code": readback.ServerDiag.ServerErrorCode, "trace_id": readback.ServerDiag.TraceID,
+		}
+	} else {
+		var raw apperrors.RawStderrError
+		if errors.As(receiptErr, &raw) {
+			details["readbackError"] = "字段读回需要授权"
+			diag := transport.ExtractServerDiagnostics([]byte(raw.RawStderr()))
+			details["readbackDiagnostics"] = map[string]any{
+				"exit_code": apperrors.ExitCode(receiptErr), "server_error_code": diag.ServerErrorCode, "trace_id": diag.TraceID,
+			}
+		}
+	}
 }
 
 // Preserve pre-dispatch failures (including confirmation/auth/discovery), but
@@ -112,13 +151,31 @@ func callAitableCreateWithWait(cmd *cobra.Command, tool string, args map[string]
 func aitableCreateCallError(tool string, args map[string]any, err error) error {
 	var typed *apperrors.Error
 	if errors.As(err, &typed) && typed.ExecutionStarted != nil {
-		if !*typed.ExecutionStarted {
+		if !*typed.ExecutionStarted && !aitableWriteMayHaveStarted(typed) {
 			return err
 		}
 	} else {
 		switch apperrors.ExitCode(err) {
 		case ExitAuth, ExitValidation, ExitPermission, apperrors.ExitCodeDiscovery:
 			return err
+		}
+	}
+	// create_fields checks the target and batch size before its first write.
+	// Only a direct tool refusal is proof. A wrapped cause may follow dispatch.
+	if tool == "create_fields" && !aitableWriteMayHaveStarted(err) {
+		switch code := AitableToolErrorCode(err); code {
+		case "INVALID_BASE_ID", "INVALID_TABLE_ID", "INVALID_PARAMS", "TOO_MANY_FIELDS":
+			// Preserve the correlation ID without forwarding upstream details.
+			diag := apperrors.ServerDiagnostics{ServerErrorCode: code}
+			if typed != nil {
+				diag.TraceID = typed.ServerDiag.TraceID
+			} else if refusal, ok := err.(*CLIError); ok {
+				diag.TraceID = transport.ExtractServerDiagnostics([]byte(refusal.Message)).TraceID
+			}
+			return apperrors.NewAPI(i18n.T("建字段请求未通过参数校验，请检查目标表和字段列表"),
+				apperrors.WithOperation("aitable.create_fields"), apperrors.WithOrigin("mcp"),
+				apperrors.WithReason("create_fields_rejected"), apperrors.WithExecutionStarted(false),
+				apperrors.WithRetryable(false), apperrors.WithServerDiag(diag))
 		}
 	}
 	return apperrors.NewAPI("创建请求的执行结果不明；可能已创建成功，禁止重复创建",
@@ -138,23 +195,34 @@ func aitableReceiptData(receipt any) map[string]any {
 	return root
 }
 
-func aitableCreatedFieldIDs(data map[string]any, count int) ([]string, error) {
+func aitableCreatedFieldIDs(data map[string]any, count int) ([]string, []int, error) {
 	results, _ := data["results"].([]any)
+	positional := len(results) == count && count > 0
 	ids := make([]string, 0, count)
+	indexes := make([]int, 0, count)
 	seen := map[string]bool{}
-	for _, raw := range results {
+	var receiptErr error
+	for index, raw := range results {
 		result, _ := raw.(map[string]any)
 		id, _ := result["fieldId"].(string)
 		success, _ := result["success"].(bool)
-		if success && strings.TrimSpace(id) != "" && !seen[id] {
-			seen[id] = true
-			ids = append(ids, id)
+		if !success || strings.TrimSpace(id) == "" {
+			receiptErr = fmt.Errorf("create_fields results[%d] lacks an acknowledged fieldId; inspect the original receipt", index)
+			continue
 		}
+		if seen[id] {
+			positional = false
+			continue
+		}
+		seen[id] = true
+		ids = append(ids, id)
+		indexes = append(indexes, index)
 	}
-	if count == 0 || len(results) != count || len(ids) != count {
-		return ids, fmt.Errorf("create_fields receipt must contain one unique acknowledged fieldId for each requested field; inspect the original receipt")
+	if !positional {
+		// Preserve the IDs for recovery, but the reply cannot identify which requests they belong to.
+		return ids, nil, fmt.Errorf("create_fields receipt must contain one unique result for each requested field; inspect the original receipt")
 	}
-	return ids, nil
+	return ids, indexes, receiptErr
 }
 
 func waitAitableCreatedFields(ctx context.Context, baseID, tableID string, ids []string, expected []any) error {

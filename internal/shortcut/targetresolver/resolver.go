@@ -200,12 +200,21 @@ func lookupExactEmployee(rt Reader, userID string, requirement IdentityRequireme
 		return User{}, nil
 	}
 	model, ok := raw.(map[string]any)
-	if !ok || len(model) == 0 {
+	if !ok {
 		return User{}, responsecheck.Error(operation, "malformed_result", "资料回查缺少有效的 orgEmployeeModel")
 	}
-	actual, _ := model["orgUserId"].(string)
-	if actual == "" {
-		actual, _ = model["userId"].(string)
+	rawID := model["orgUserId"]
+	if rawID == nil || rawID == "" {
+		rawID = model["userId"]
+	}
+	actual, ok := rawID.(string)
+	if rawID != nil && !ok {
+		return User{}, responsecheck.Error(operation, "malformed_result", "资料回查返回的 userId 类型无效")
+	}
+	// Unknown IDs can yield a model with only null fields. Stop here so a
+	// fuzzy keyword match cannot become the invitee instead.
+	if strings.TrimSpace(actual) == "" {
+		return User{}, newResolutionError(StatusNotFound, "user", userID, nil)
 	}
 	if actual != userID {
 		return User{}, responsecheck.Error(operation, "identity_mismatch", "资料回查返回的 userId 与请求不一致")

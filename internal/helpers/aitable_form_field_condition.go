@@ -11,12 +11,13 @@ import (
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/i18n"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/spf13/cobra"
 )
 
 // AitableFormFieldUpdateConstraint keeps the conditional update rule visible in both leaves' parameter help and Schema.
-const AitableFormFieldUpdateConstraint = "至少一项有效更新；设置与清除条件互斥；clear=false 不算更新"
+const AitableFormFieldUpdateConstraint = "至少一项有效更新；设置与清除同一属性互斥；clear=false 不算更新"
 
 // AitableFormFieldUpdateParameters declares the same RPC properties on both executable leaves.
 func AitableFormFieldUpdateParameters() []contract.ParamDecl {
@@ -25,6 +26,7 @@ func AitableFormFieldUpdateParameters() []contract.ParamDecl {
 		{Name: "view-id", Property: "viewId"}, {Name: "field-id", Property: "fieldId"},
 		{Name: "required", Property: "required", Required: boolPtr(false)},
 		{Name: "field-description", Property: "fieldDescription", Required: boolPtr(false)},
+		{Name: "clear-field-description", Property: "clearFieldDescription", InterfaceType: "boolean", Required: boolPtr(false)},
 		{Name: "display-condition", Property: "displayCondition", InterfaceType: "object", Required: boolPtr(false)},
 		{Name: "clear-display-condition", Property: "clearDisplayCondition", InterfaceType: "boolean", Required: boolPtr(false)},
 	}
@@ -33,7 +35,7 @@ func AitableFormFieldUpdateParameters() []contract.ParamDecl {
 // AitableFormFieldUpdateParams preserves Changed, notably required=false and clear=false.
 func AitableFormFieldUpdateParams(cmd *cobra.Command) (map[string]any, error) {
 	params := map[string]any{}
-	for flag, property := range map[string]string{"required": "required", "clear-display-condition": "clearDisplayCondition"} {
+	for flag, property := range map[string]string{"required": "required", "clear-display-condition": "clearDisplayCondition", "clear-field-description": "clearFieldDescription"} {
 		if cmd.Flags().Changed(flag) {
 			raw := cmd.Flags().Lookup(flag).Value.String()
 			// The atomic string flag historically treats an explicit empty value as omitted.
@@ -51,6 +53,9 @@ func AitableFormFieldUpdateParams(cmd *cobra.Command) (map[string]any, error) {
 		value, _ := cmd.Flags().GetString("field-description")
 		// Preserve the atomic entry's empty-string omission; it must not clear the description.
 		if value != "" {
+			if params["clearFieldDescription"] == true {
+				return nil, apperrors.NewValidation(i18n.T("设置与清除题目描述不能同时使用"))
+			}
 			if strings.TrimSpace(value) == "" {
 				return nil, apperrors.NewValidation("--field-description 不能为空")
 			}
@@ -71,8 +76,8 @@ func AitableFormFieldUpdateParams(cmd *cobra.Command) (map[string]any, error) {
 		}
 		params["displayCondition"] = condition
 	}
-	if _, required := params["required"]; !required && params["fieldDescription"] == nil && params["displayCondition"] == nil && params["clearDisplayCondition"] != true {
-		return nil, apperrors.NewValidation("至少传入 required、field-description、display-condition 或 clear-display-condition=true")
+	if _, required := params["required"]; !required && params["fieldDescription"] == nil && params["clearFieldDescription"] != true && params["displayCondition"] == nil && params["clearDisplayCondition"] != true {
+		return nil, apperrors.NewValidation(i18n.T("至少更新必填、描述或显示条件中的一项"))
 	}
 	return params, nil
 }
@@ -144,6 +149,13 @@ func RunAitableFormFieldUpdate(cmd *cobra.Command, params map[string]any) error 
 	if preview, ok := aitableUnifiedDryRunResult("update_form_field", params); ok {
 		return output.StoreResult(cmd.Context(), preview)
 	}
+	if params["clearFieldDescription"] == true {
+		restore, err := prepareFormHelperWrite(cmd, "update_form_field", "clearFieldDescription", "boolean")
+		if err != nil {
+			return err
+		}
+		defer restore()
+	}
 	raw, err := CallMCPToolDataOnServer(cmd.Context(), "aitable-helper", "update_form_field", params)
 	if err != nil {
 		// The common parser preserves the original business envelope in CLIError.Message.
@@ -202,6 +214,9 @@ func AitableFormFieldUpdateResult(envelope, request map[string]any) output.Comma
 	}
 	if value, exists := request["fieldDescription"]; exists {
 		verified = verified && reflect.DeepEqual(actual["description"], value)
+	}
+	if request["clearFieldDescription"] == true {
+		verified = verified && actual["description"] == ""
 	}
 	if condition, exists := request["displayCondition"]; exists {
 		verified = verified && actual["displayConditionStatus"] == "available" && reflect.DeepEqual(condition, actual["displayCondition"])

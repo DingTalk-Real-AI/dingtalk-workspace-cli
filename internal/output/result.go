@@ -45,8 +45,10 @@ func (r *commandResult) envelope() *Envelope {
 }
 
 type resultPresentation struct {
-	defaultFormat Format
-	renderTable   func(io.Writer, any) error
+	defaultFormat          Format
+	renderTable            func(io.Writer, any) error
+	legacyMCPSuccessFields bool
+	legacyPayload          bool
 }
 
 // ResultOption enriches a result without exposing mutable framework fields.
@@ -81,6 +83,18 @@ func WithTablePresentation(renderer func(io.Writer, any) error) ResultOption {
 		return ResultOption{}
 	}
 	return ResultOption{presentation: &resultPresentation{defaultFormat: FormatTable, renderTable: renderer}}
+}
+
+// WithLegacyMCPSuccessFields preserves status and success in CLI JSON for a
+// migrated command's successful MCP receipt, including legacy field selection.
+func WithLegacyMCPSuccessFields() ResultOption {
+	return ResultOption{presentation: &resultPresentation{defaultFormat: FormatJSON, legacyMCPSuccessFields: true}}
+}
+
+// WithLegacyPayloadPresentation renders a successful result's data at the
+// CLI root, preserving the established payload and flag projections.
+func WithLegacyPayloadPresentation() ResultOption {
+	return ResultOption{presentation: &resultPresentation{defaultFormat: FormatJSON, legacyPayload: true}}
 }
 
 // Success constructs an immutable success result.

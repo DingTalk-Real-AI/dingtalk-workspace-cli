@@ -144,7 +144,7 @@ func TestCrossPlatformCoverageSchemaAITableShareFormResultContracts(t *testing.T
 
 func TestCrossPlatformCoverageSchemaAITableShareFormUpdateConstraints(t *testing.T) {
 	want := map[string][][]string{"require_one_of": {{
-		"enabled", "auth-type-code", "auth-data", "submit-times-limit", "submit-times-user-limit",
+		"enabled", "auth-type-code", "auth-data", "submit-times-limit", "submit-times-user-limit", "submit-times-user-limit-count",
 		"form-start-time", "form-end-time", "form-name", "form-desc", "anonymous-submit",
 		"form-start-at", "form-end-at", "load-last-submit", "reply-notice", "share-uid-list",
 		"submit-record-view-mode", "form-cover", "form-cover-file", "form-cover-resource-id",

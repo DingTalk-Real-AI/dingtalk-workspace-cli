@@ -517,7 +517,7 @@ func TestCrossPlatformCoverageAitableToolResponseAndPaginationHelpers(t *testing
 		t.Fatal("first-page pagination error should fail")
 	}
 
-	page, err := parseRecordQueryPage(`{"success":true,"status":"success","data":{}}`)
+	page, err := parseRecordQueryPage(`{"success":true,"status":"success","data":{}}`, 100, true)
 	if err != nil || page.Records == nil || len(page.Records) != 0 {
 		t.Fatalf("explicit empty query page = %#v, %v", page, err)
 	}

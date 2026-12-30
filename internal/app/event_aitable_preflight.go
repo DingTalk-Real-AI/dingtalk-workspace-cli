@@ -60,14 +60,14 @@ func preflightPersonalAITable(ctx context.Context, identity personal.Identity, o
 	return personalAITableCapabilityCheck(ctx, identity, baseID)
 }
 
-// Use the exact token already resolved for this listener, so a profile switch or
-// another caller's global token cannot change the identity used by the preflight.
-func checkPersonalAITableCapability(ctx context.Context, identity personal.Identity, baseID string) error {
-	caller, ok := helpers.GetCaller().(tokenOverrideToolCaller)
-	if !ok {
+// With a host-supplied --token the listener identity contains metadata only.
+// Let CallTool use the command's credentials and delegation like other MCP reads.
+func checkPersonalAITableCapability(ctx context.Context, _ personal.Identity, baseID string) error {
+	caller := helpers.GetCaller()
+	if caller == nil {
 		return apperrors.NewInternal("AI 表格事件能力预检不可用，未创建订阅", apperrors.WithReason("aitable_event_preflight_unavailable"))
 	}
-	result, err := caller.CallToolWithToken(ctx, identity.AccessToken, "aitable", "get_event_capability", map[string]any{"baseId": baseID})
+	result, err := caller.CallTool(ctx, "aitable", "get_event_capability", map[string]any{"baseId": baseID})
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			return err

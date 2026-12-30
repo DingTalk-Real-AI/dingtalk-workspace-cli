@@ -36,7 +36,7 @@ Report 查询优先使用下方严格 Shortcut；它们会校验响应、稳定 
 |---|---|---|
 | 列出收到的日志 | `dws report +inbox-list --start <ISO> --end <ISO> --cursor 0 --size 20 --format json` | 从返回的 `reports[]` 使用稳定 `reportId`；模板名筛选在当前返回页本地完成 |
 | 按发件人列出收到的日志 | 先 `dws aisearch person --query "<姓名>" --dimension name --format json`，再 `dws report +inbox-list --start <ISO> --end <ISO> --sender-user-ids <USER_ID> --cursor 0 --size 20 --format json` | 只过滤当前 profile 的收件箱；人员零命中或多候选时停止并消歧，禁止默认选择第一项或改查他人的发件箱 |
-| 列出自己发出的日志 | `dws report +outbox-list --start <ISO> --end <ISO> --template-name <NAME> --cursor 0 --size 20 --format json` | 创建/修改范围最长 180 天，按 20 天自动分窗；模板明确时服务端过滤 |
+| 列出自己发出的日志 | `dws report +outbox-list --start 2026-11-20 --end 2026-11-20 --format json` | 创建时间支持纯日期、日期时间、RFC3339、秒或毫秒时间戳，纯日期结束值包含当天。修改时间用成对的 `--modified-start` 和 `--modified-end`，格式相同。最长 180 天，按 20 天分窗，模板明确时加 `--template-name <NAME>` |
 | 自己最近一篇日志详情 | `dws report +report-latest --format json` | 需要模板关键词时加 `--keyword <TEXT>` |
 | 搜索模板 | `dws report +template-search --query <TEXT> --format json` | 返回当前用户模板中的匹配项和稳定 `templateId` |
 | 完整列出可用模板 | `dws report template list --format json` | 只投影名称/ID再输出，避免大对象导致截断；“全部”必须有完整性证据 |

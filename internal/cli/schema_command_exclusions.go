@@ -96,6 +96,7 @@ var reviewedRuntimeSchemaExclusionGroups = []runtimeSchemaExclusionGroup{
 			"contact label get",
 			"contact label list",
 			"contact label list-members",
+			"ding message confirm",
 			"ding message list",
 			"ding message recall-personal",
 			"ding message receiver-status",

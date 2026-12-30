@@ -32,6 +32,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/helpers"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/i18n"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/edition"
 )
 
@@ -685,7 +686,7 @@ func RunLoginRecommendAuthorizationWithOptions(ctx context.Context, c edition.To
 	}
 	if recommendPlan && (allGranted || len(scopes) == 0) {
 		if output != nil {
-			_, _ = fmt.Fprintln(output, "推荐权限已全部授权或没有可授权项")
+			_, _ = fmt.Fprintln(output, i18n.T("推荐权限已全部授权或没有可授权项"))
 		}
 		return nil
 	}
@@ -701,7 +702,7 @@ func RunLoginRecommendAuthorizationWithOptions(ctx context.Context, c edition.To
 			}
 			productCodes = normalizeProductCodes(selectedProducts)
 			if len(productCodes) == 0 {
-				return fmt.Errorf("至少选择一个授权业务域")
+				return stderrors.New(i18n.T("至少选择一个授权业务域"))
 			}
 			_, scopes, allGranted, err = planLoginRecommend(ctx, c, productCodes, recommendPlan)
 			if err != nil {
@@ -709,12 +710,12 @@ func RunLoginRecommendAuthorizationWithOptions(ctx context.Context, c edition.To
 			}
 		}
 		if len(products) == 0 && !recommendPlan {
-			return fmt.Errorf("全部授权需要服务端返回可选授权业务域")
+			return stderrors.New(i18n.T("全部授权需要服务端返回可选授权业务域"))
 		}
 	}
 	if allGranted || len(scopes) == 0 {
 		if output != nil {
-			_, _ = fmt.Fprintln(output, "推荐权限已全部授权或没有可授权项")
+			_, _ = fmt.Fprintln(output, i18n.T("推荐权限已全部授权或没有可授权项"))
 		}
 		return nil
 	}
@@ -738,7 +739,7 @@ func RunLoginRecommendAuthorizationWithOptions(ctx context.Context, c edition.To
 func planLoginRecommend(ctx context.Context, c edition.ToolCaller, productCodes []string, recommend bool) (*edition.ToolResult, []string, bool, error) {
 	productCodes = normalizeProductCodes(productCodes)
 	if !recommend && len(productCodes) == 0 {
-		return nil, nil, false, fmt.Errorf("全部授权需要至少一个授权业务域")
+		return nil, nil, false, stderrors.New(i18n.T("全部授权需要至少一个授权业务域"))
 	}
 	planArgs := buildBatchPlanArgs(nil, productCodes, recommend, grantTypePermanent, "", "", true)
 	planArgs["caller"] = patCallerAuthLoginRecommend

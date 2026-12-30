@@ -24,12 +24,12 @@ func activeConversationsResultSchema() json.RawMessage {
 		"rangeSemantics":   map[string]any{"type": "string", "enum": []string{"[start,end)"}, "description": "查询时间范围为左闭右开区间"},
 		"count":            map[string]any{"type": "integer", "minimum": 0, "description": "按 openConversationId 去重后的会话数量"},
 		"complete":         map[string]any{"type": "boolean", "description": "是否从首页开始并已观察到服务端分页耗尽；--cursor 续页和部分失败批次始终为 false；不保证服务端索引无延迟或一致性快照"},
-		"stopReason":       map[string]any{"type": "string", "description": "停止原因，例如 complete、single_page、page_limit、deadline 或 fetch_error"},
+		"stopReason":       map[string]any{"type": "string", "description": "停止原因，例如 complete、single_page、max_items（已达会话条数）、page_limit（按量最多 10 页，全量默认最多 50 页）、deadline、empty_pages 或 fetch_error"},
 		"warnings":         map[string]any{"type": "array", "description": "分页未完成时的提示", "items": map[string]any{"type": "string"}},
 		"nextCursor":       map[string]any{"type": "string", "description": "安全续页游标，无可用游标时为空"},
-		"hasMore":          map[string]any{"type": "boolean", "description": "是否有安全续页游标"},
+		"hasMore":          map[string]any{"type": "boolean", "description": "是否有后续页或未展示的会话；页内截断时为 true，但无安全续页游标"},
 		"pagesFetched":     map[string]any{"type": "integer", "minimum": 1, "description": "本次成功读取且完整校验的消息分页数量，不包含失败页面或此前执行的页面"},
-		"pageSize":         map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "本次底层每页消息数量；续页时使用同一 --limit"},
+		"pageSize":         map[string]any{"type": "integer", "minimum": 1, "maximum": activeConversationsMaxPageSize, "description": "底层每页请求的消息数。默认单页和单独传 --limit N 时均为 100。按量查询在默认 20 秒内最多读 10 页，返回至多 N 个会话。仅 --page-all 模式用 --limit 设置每页消息数"},
 		"unknownTypeCount": map[string]any{"type": "integer", "minimum": 0, "description": "下层未返回 singleChat 因而类型未知的会话数量"},
 		"conversations": map[string]any{
 			"type": "array", "description": "按时间窗内最新消息时间倒序排列的去重会话",
@@ -174,7 +174,7 @@ func activeConversationPageErrorInfo(err error, failedPage int, failedCursor str
 	details["failedPage"] = failedPage
 	details["failedCursor"] = failedCursor
 	info.Details = details
-	const resumeHint = "已保留此前完整校验页面的聚合结果；先处理本次失败原因，再保持同一 profile、--start、--end 和 --limit（结果 pageSize），使用 partialResult.nextCursor（正常截断为 meta.pagination.next_token）继续查询，并按 conversationId 合并各批次。"
+	const resumeHint = "已保留此前完整校验页面的聚合结果。先处理本次失败原因，再保持同一 profile、--start、--end 和原有 --limit、--page-all 用法，使用 partialResult.nextCursor（正常截断为 meta.pagination.next_token）继续查询，并按 conversationId 合并各批次。"
 	if info.Hint = strings.TrimSpace(info.Hint); info.Hint == "" {
 		info.Hint = resumeHint
 	} else {

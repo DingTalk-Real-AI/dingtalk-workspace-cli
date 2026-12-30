@@ -27,8 +27,8 @@
 | 用户意图 | 推荐入口 | 关键参数/边界 |
 |---|---|---|
 | 某人某天个人考勤详情 | `dws attendance record get` | `--user <userId> --date YYYY-MM-DD`；返回详情，不替代跨日统计 |
-| 原始打卡流水：实际时间、地点、定位方式 | `dws attendance +check-record` | `[--users <ids>] --start YYYY-MM-DD --end YYYY-MM-DD`；区间不超过 1 个月 |
-| 打卡判定：Normal/Late/Early/NotSigned/Absenteeism | `dws attendance +check-result` | 同上；最多 100 人；`--limit 1..1000 --offset >=0` |
+| 原始打卡流水：实际时间、地点、定位方式 | `dws attendance +check-record` | `--user <id>` 或 `--users <ids>`。仅显式指定一人时可省略日期，默认查本地当天。其他情况须同时给出 `--start YYYY-MM-DD --end YYYY-MM-DD`，区间不超过 1 个月 |
+| 打卡判定：Normal/Late/Early/NotSigned/Absenteeism | `dws attendance +check-result` | `[--users <ids>] --start <日期或时间> [--end <日期或时间>]`，跨度不超过 1 个月，最多 100 人，`--limit 1..1000 --offset >=0` |
 | 周/月摘要 | `dws attendance summary` | `--user <id> --date <日期> --stats-type week\|month` |
 | 当天适用考勤组、范围与规则 | `dws attendance rules` | `--date YYYY-MM-DD` 或 `YYYY-MM-DD HH:mm:ss` |
 | 团队班次、计划打卡时间与休息日 | `dws attendance shift list` | `--users <ids> --start YYYY-MM-DD --end YYYY-MM-DD`，每批最多 50 人、7 天 |
@@ -41,6 +41,7 @@
 
 | 查询入口 | 起止输入与请求边界 |
 | --- | --- |
+| `+check-result` | 支持 `YYYY-MM-DD`、`YYYY-MM-DD HH:mm:ss`、ISO8601 和秒或毫秒时间戳。时间戳和 UTC（`Z`）按本地日期查询，显式偏移如 `+08:00` 保留输入日期。两端都有具体时间时，结束时刻不能早于起始时刻。按整天查询，纯日期 `--end` 包含当天，省略时只查起始日。 |
 | `checkin records` / `+get-checkin-record` | 日期 `YYYY-MM-DD` 或本地时间 `YYYY-MM-DD HH:mm:ss`。纯日期起点取当天 `00:00:00`，终点取当天 `23:59:59`。不接受带时区的 RFC3339。完整 7 个自然日可查询，选 8 个自然日时拆分区间。 |
 | `approve list` / `+list-approve` | 日期、本地日期时间或带时区的 RFC3339。按 CLI 本地时区取业务日，起止都按当天 `00:00:00` 发送。 |
 
@@ -56,7 +57,7 @@
 
 | 用户意图 | 推荐入口 | 关键参数/边界 |
 |---|---|---|
-| 查已提交的请假/加班/出差外出/补卡记录 | `dws attendance +list-approve` | `[--users <ids>] --types overtime,trip,leave,patch --start YYYY-MM-DD --end YYYY-MM-DD` |
+| 查已提交的请假/加班/出差外出/补卡记录 | `dws attendance +list-approve` | 默认查本人最近 30 个自然日（含今天）的全部类型。指定员工用 `--user <id>` 或 `--users <ids>`，不能混用。可用 `--types overtime,trip,leave,patch` 筛选类型。自定义区间须同时提供 `--start` 和 `--end`。 |
 | 获取可提交表单入口 | `dws attendance +get-approve-template` | `--type leave\|overtime\|repair-check\|travel\|out`；只返回入口，不代填提交 |
 | 计算考勤审批时长 | `dws attendance +calculate-approve-duration` | `--biz-type 1..8 --duration-mode 1..5 --start <时间> --end <时间>`；半天模式补 `--half-start/--half-end AM\|PM`；只计算，不提交 |
 | 校验出差/外出同行人班次 | `dws attendance +check-companion-schedules` | `--approve-type 1\|2 --starts <时间列表> --ends <时间列表> --duration-unit DAY\|HOUR`；有同行人时传 `--principal-users`；`valid=false` 是业务拒绝 |

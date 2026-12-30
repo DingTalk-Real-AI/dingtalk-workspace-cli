@@ -33,6 +33,7 @@ import (
 	authpkg "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/executor"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/i18n"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/jsonutil"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/pat"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/tui"
@@ -60,7 +61,8 @@ var (
 	patWaitForAuthorization       = WaitForPatAuthorization
 	patPollDeviceFlowWithInterval = pollPatDeviceFlowWithInterval
 	patSaveAppConfig              = authpkg.SaveAppConfig
-	patExchangeCodeForToken       = authpkg.ExchangeCodeForToken
+	patExchangeCodeForToken       = exchangePATCodeForToken
+	patResolveLoginRegion         = resolvePATLoginRegion
 	patSaveTokenData              = authpkg.SaveLoginTokenData
 	patSleep                      = time.Sleep
 	patPollHTTPDo                 = (*http.Client).Do
@@ -71,6 +73,164 @@ var (
 type patSuppressBrowserOpenKeyType struct{}
 
 var patSuppressBrowserOpenKey = patSuppressBrowserOpenKeyType{}
+
+// patLoginRegionKey carries the login region resolved once per PAT flow so
+// polling and code exchange stay on the same site as the authorization page.
+type patLoginRegionKeyType struct{}
+
+var patLoginRegionKey = patLoginRegionKeyType{}
+
+func withPATLoginRegion(ctx context.Context, region authpkg.LoginRegion) context.Context {
+	return context.WithValue(ctx, patLoginRegionKey, region)
+}
+
+func patLoginRegionFromContext(ctx context.Context) authpkg.LoginRegion {
+	region, _ := ctx.Value(patLoginRegionKey).(authpkg.LoginRegion)
+	return region
+}
+
+// resolvePATLoginRegion prefers the active profile's persisted login region
+// and falls back to the configured MCP site for tokens without one.
+func resolvePATLoginRegion(ctx context.Context, r *runtimeRunner) authpkg.LoginRegion {
+	if r != nil {
+		if snapshot, err := runnerResolveAuthSnapshot(r, ctx); err == nil && snapshot.LoginRegionKnown {
+			return snapshot.LoginRegion
+		}
+	}
+	raw := authpkg.MCPBaseURLOverride()
+	if raw == "" {
+		raw = authpkg.GetMCPBaseURL()
+	}
+	return dingTalkURLLoginRegion(raw)
+}
+
+// dingTalkURLLoginRegion reports the login region served by a DingTalk URL.
+func dingTalkURLLoginRegion(raw string) authpkg.LoginRegion {
+	if parsed, err := url.Parse(strings.TrimSpace(raw)); err == nil {
+		host := strings.ToLower(parsed.Hostname())
+		if host == "dingtalk.io" || strings.HasSuffix(host, ".dingtalk.io") {
+			return authpkg.LoginRegionInternational
+		}
+	}
+	return authpkg.LoginRegionDefault
+}
+
+// patDisplayLangForRegion resolves the display language for one PAT flow
+// without mutating process-wide i18n state. International profiles default to
+// English unless DWS_LANG explicitly pins a locale.
+func patDisplayLangForRegion(region authpkg.LoginRegion) string {
+	if pinned := strings.TrimSpace(os.Getenv("DWS_LANG")); pinned != "" {
+		return i18n.NormalizeLang(pinned)
+	}
+	if region.IsInternational() {
+		return "en"
+	}
+	return i18n.Lang()
+}
+
+// patMCPBaseURL returns the MCP site that issued an international PAT flow, in
+// the same order as the gateway: the login override first, then the configured
+// environment moved onto the .io site (mcp_url is shared by all profiles).
+func patMCPBaseURL(region authpkg.LoginRegion) string {
+	if region.IsInternational() {
+		if override := authpkg.MCPBaseURLOverride(); override != "" {
+			return override
+		}
+		return authpkg.DingTalkURLForLoginRegion(authpkg.GetMCPBaseURL(), region)
+	}
+	return authpkg.GetMCPBaseURL()
+}
+
+func exchangePATCodeForToken(ctx context.Context, configDir, code string) (*authpkg.TokenData, error) {
+	region := patLoginRegionFromContext(ctx)
+	if region.IsInternational() {
+		// Exchange the code in the same environment that issued it.
+		defer authpkg.PushMCPBaseURLOverride(patMCPBaseURL(region))()
+	}
+	return authpkg.ExchangeCodeForTokenForLoginRegion(ctx, configDir, code, region)
+}
+
+// patAuthorizationURLForLoginRegion moves a server-issued DingTalk .com
+// authorization page onto the .io site for international profiles. Only the
+// host changes; path, query, and hash route are kept byte-for-byte.
+func patAuthorizationURLForLoginRegion(rawURI string, region authpkg.LoginRegion) string {
+	if !region.IsInternational() {
+		return rawURI
+	}
+	trimmed := strings.TrimSpace(rawURI)
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return rawURI
+	}
+	swapped, err := url.Parse(authpkg.DingTalkURLForLoginRegion(parsed.Scheme+"://"+parsed.Host, region))
+	if err != nil || swapped.Host == "" || swapped.Host == parsed.Host {
+		return rawURI
+	}
+	return strings.Replace(trimmed, "://"+parsed.Host, "://"+swapped.Host, 1)
+}
+
+// localizePATErrorForLoginRegion rewrites the authorization URL aliases in a
+// raw PAT payload for the login region. Other fields remain raw JSON bytes so
+// 64-bit integer precision is preserved, and the payload is returned untouched
+// when nothing changes.
+func localizePATErrorForLoginRegion(raw string, region authpkg.LoginRegion) string {
+	if !region.IsInternational() || strings.TrimSpace(raw) == "" {
+		return raw
+	}
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		return raw
+	}
+	rawData, ok := payload["data"]
+	if !ok || len(rawData) == 0 {
+		return raw
+	}
+	var data map[string]json.RawMessage
+	if err := json.Unmarshal(rawData, &data); err != nil || data == nil {
+		return raw
+	}
+	changed := false
+	for _, key := range []string{"uri", "authUrl", "authorizationUrl"} {
+		rawValue, ok := data[key]
+		if !ok {
+			continue
+		}
+		var value string
+		if err := json.Unmarshal(rawValue, &value); err != nil || strings.TrimSpace(value) == "" {
+			continue
+		}
+		if next := patAuthorizationURLForLoginRegion(value, region); next != value {
+			encodedValue, err := marshalSingleLineJSONNoHTMLEscape(next)
+			if err != nil {
+				return raw
+			}
+			data[key] = encodedValue
+			changed = true
+		}
+	}
+	if !changed {
+		return raw
+	}
+	encodedData, err := marshalSingleLineJSONNoHTMLEscape(data)
+	if err != nil {
+		return raw
+	}
+	payload["data"] = encodedData
+	encoded, err := marshalSingleLineJSONNoHTMLEscape(payload)
+	if err != nil {
+		return raw
+	}
+	return string(encoded)
+}
+
+// patErrorForLoginRegion only rewrites authorization URLs, so callers that must
+// not poll or retry can use it before returning the error.
+func patErrorForLoginRegion(patErr *apperrors.PATError, region authpkg.LoginRegion) *apperrors.PATError {
+	if localized := localizePATErrorForLoginRegion(patErr.RawJSON, region); localized != patErr.RawJSON {
+		return &apperrors.PATError{RawJSON: localized}
+	}
+	return patErr
+}
 
 // PatScopeError holds information about a missing PAT scope.
 type PatScopeError struct {
@@ -173,13 +333,33 @@ func extractPatScopeError(err error) *PatScopeError {
 		Identity:      identity,
 		ErrorType:     "missing_scope",
 		Message:       msg,
-		Hint:          fmt.Sprintf("run `dws auth login --scope %q` to authorize the missing scope", scope),
+		Hint:          patScopeHint(authpkg.LoginRegionDefault, scope),
 		MissingScope:  scope,
 	}
 }
 
+func patLoginCommand(region authpkg.LoginRegion) string {
+	if region.IsInternational() {
+		return "dws auth login --intl"
+	}
+	return "dws auth login"
+}
+
+func patScopeLoginCommand(region authpkg.LoginRegion, scope string) string {
+	return fmt.Sprintf("%s --scope %q", patLoginCommand(region), scope)
+}
+
+func patScopeHint(region authpkg.LoginRegion, scope string) string {
+	return i18n.TfFor(patDisplayLangForRegion(region), "运行 `%s` 授权缺失的权限", patScopeLoginCommand(region, scope))
+}
+
 // PrintPatAuthError prints a human-readable PAT authorization error.
 func PrintPatAuthError(w io.Writer, scopeErr *PatScopeError) {
+	printPatAuthError(w, scopeErr, authpkg.LoginRegionDefault)
+}
+
+func printPatAuthError(w io.Writer, scopeErr *PatScopeError, region authpkg.LoginRegion) {
+	lang := patDisplayLangForRegion(region)
 	fmt.Fprintln(w)
 	fmt.Fprintf(w, "{\n")
 	fmt.Fprintf(w, "  %s: %s,\n", tui.Bold("\"ok\""), "false")
@@ -193,18 +373,17 @@ func PrintPatAuthError(w io.Writer, scopeErr *PatScopeError) {
 	fmt.Fprintln(w)
 
 	// Print authorization instructions
-	fmt.Fprintf(w, "%s %s\n", tui.StateMark("warning"), tui.Bold("需要额外授权"))
+	fmt.Fprintf(w, "%s %s\n", tui.StateMark("warning"), tui.Bold(i18n.TFor(lang, "需要额外授权")))
 	fmt.Fprintln(w)
-	fmt.Fprintf(w, "  %s %s\n", tui.Dim("#"), tui.Dim("运行以下命令完成授权"))
+	fmt.Fprintf(w, "  %s %s\n", tui.Dim("#"), tui.Dim(i18n.TFor(lang, "运行以下命令完成授权")))
 
 	if scopeErr.MissingScope != "" {
-		fmt.Fprintf(w, "  %s %s\n", tui.Cyan("$"), tui.Cyan(fmt.Sprintf("dws auth login --scope %q", scopeErr.MissingScope)))
+		fmt.Fprintf(w, "  %s %s\n", tui.Cyan("$"), tui.Cyan(patScopeLoginCommand(region, scopeErr.MissingScope)))
 	} else {
-		fmt.Fprintf(w, "  %s %s\n", tui.Cyan("$"), tui.Cyan("dws auth login"))
+		fmt.Fprintf(w, "  %s %s\n", tui.Cyan("$"), tui.Cyan(patLoginCommand(region)))
 	}
-
 	fmt.Fprintln(w)
-	fmt.Fprintf(w, "  %s 在浏览器中打开授权链接，完成授权后重新执行命令\n", tui.Dim("ℹ"))
+	fmt.Fprintf(w, "  %s %s\n", tui.Dim("ℹ"), i18n.TFor(lang, "在浏览器中打开授权链接，完成授权后重新执行命令"))
 	fmt.Fprintln(w)
 }
 
@@ -279,6 +458,8 @@ func patAuthorizationURIFromData(data map[string]any) string {
 // WaitForPatAuthorization polls until the user completes authorization or timeout.
 // It returns true if authorization was completed, false if timed out or cancelled.
 func WaitForPatAuthorization(ctx context.Context, configDir string, output io.Writer) (bool, error) {
+	region := patLoginRegionFromContext(ctx)
+	lang := patDisplayLangForRegion(region)
 	timeout := patAuthorizationTimeout
 	deadline := time.Now().Add(timeout)
 	pollTicker := time.NewTicker(patAuthorizationPollInterval)
@@ -286,21 +467,21 @@ func WaitForPatAuthorization(ctx context.Context, configDir string, output io.Wr
 	start := time.Now()
 
 	fmt.Fprintln(output)
-	fmt.Fprintf(output, "%s %s\n", tui.StateMark("pending"), tui.Bold("等待用户授权..."))
-	fmt.Fprintf(output, "  %s 请在另一个终端完成 dws auth login 授权\n", tui.Dim("ℹ"))
-	fmt.Fprintf(output, "  %s 超时时间: %s\n", tui.Dim("⏱"), timeout)
+	fmt.Fprintf(output, "%s %s\n", tui.StateMark("pending"), tui.Bold(i18n.TFor(lang, "等待用户授权...")))
+	fmt.Fprintf(output, "  %s %s\n", tui.Dim("ℹ"), i18n.TfFor(lang, "请在另一个终端运行 %s 完成授权", patLoginCommand(region)))
+	fmt.Fprintf(output, "  %s %s\n", tui.Dim("⏱"), i18n.TfFor(lang, "超时时间: %s", timeout))
 	fmt.Fprintln(output)
 
 	pollCount := 0
 	for {
 		select {
 		case <-ctx.Done():
-			fmt.Fprintf(output, "%s 操作已取消\n", tui.StateMark("error"))
+			fmt.Fprintf(output, "%s %s\n", tui.StateMark("error"), i18n.TFor(lang, "操作已取消"))
 			return false, ctx.Err()
 
 		case <-time.After(time.Until(deadline)):
-			fmt.Fprintf(output, "%s 等待授权超时 (%s)\n", tui.StateMark("error"), timeout)
-			fmt.Fprintf(output, "  %s 请重新执行命令\n", tui.Dim("ℹ"))
+			fmt.Fprintf(output, "%s %s\n", tui.StateMark("error"), i18n.TfFor(lang, "等待授权超时 (%s)", timeout))
+			fmt.Fprintf(output, "  %s %s\n", tui.Dim("ℹ"), i18n.TFor(lang, "请重新执行命令"))
 			return false, nil
 
 		case <-pollTicker.C:
@@ -310,8 +491,8 @@ func WaitForPatAuthorization(ctx context.Context, configDir string, output io.Wr
 
 			// Check the same resolver used by every outbound bearer request.
 			if _, err := patResolveAccessToken(ctx, configDir, ""); err == nil {
-				fmt.Fprintf(output, "\r%s %s (%s 已用, %s 剩余)          \n",
-					tui.StateMark("ok"), tui.Bold("授权成功!"), elapsed, remaining)
+				fmt.Fprintf(output, "\r%s %s (%s)          \n",
+					tui.StateMark("ok"), tui.Bold(i18n.TFor(lang, "授权成功!")), i18n.TfFor(lang, "%s 已用, %s 剩余", elapsed, remaining))
 				fmt.Fprintln(output)
 				return true, nil
 			} else if !stderrors.Is(err, authpkg.ErrTokenDataNotFound) {
@@ -319,8 +500,8 @@ func WaitForPatAuthorization(ctx context.Context, configDir string, output io.Wr
 			}
 
 			// Show polling status
-			fmt.Fprintf(output, "\r%s [%d] 等待授权中... (%s 已用, %s 剩余)          ",
-				tui.Dim("⟳"), pollCount, elapsed, remaining)
+			fmt.Fprintf(output, "\r%s [%d] %s (%s)          ",
+				tui.Dim("⟳"), pollCount, i18n.TFor(lang, "等待授权中..."), i18n.TfFor(lang, "%s 已用, %s 剩余", elapsed, remaining))
 		}
 	}
 }
@@ -328,6 +509,13 @@ func WaitForPatAuthorization(ctx context.Context, configDir string, output io.Wr
 // retryWithPatAuthRetry wraps an invocation that failed with a PAT scope error.
 // It waits for the user to complete authorization and then retries the invocation.
 func retryWithPatAuthRetry(ctx context.Context, runner executor.Runner, invocation executor.Invocation, scopeErr *PatScopeError, configDir string, output io.Writer) (executor.Result, error) {
+	rr, _ := runner.(*runtimeRunner)
+	region := patResolveLoginRegion(ctx, rr)
+	ctx = withPATLoginRegion(ctx, region)
+	lang := patDisplayLangForRegion(region)
+	localized := *scopeErr
+	localized.Hint = patScopeHint(region, scopeErr.MissingScope)
+	scopeErr = &localized
 	hostOwnedPAT := authpkg.HostOwnsPATFlow()
 	slog.Debug("pat.host_owned_decision",
 		"site", "retryWithPatAuthRetry",
@@ -342,7 +530,7 @@ func retryWithPatAuthRetry(ctx context.Context, runner executor.Runner, invocati
 	}
 
 	// Print the PAT error in human-readable format
-	PrintPatAuthError(output, scopeErr)
+	printPatAuthError(output, scopeErr, region)
 
 	// Wait for user to complete authorization
 	authorized, waitErr := patWaitForAuthorization(ctx, configDir, output)
@@ -351,10 +539,10 @@ func retryWithPatAuthRetry(ctx context.Context, runner executor.Runner, invocati
 	}
 	if !authorized {
 		return executor.Result{}, apperrors.NewAuth(
-			"等待用户授权超时",
+			i18n.TFor(lang, "等待用户授权超时"),
 			apperrors.WithReason("pat_auth_timeout"),
-			apperrors.WithHint(fmt.Sprintf("授权超时 (%s)，请重新执行命令", PatAuthRetryTimeout)),
-			apperrors.WithActions("dws auth login"),
+			apperrors.WithHint(i18n.TfFor(lang, "授权超时 (%s)，请重新执行命令", PatAuthRetryTimeout)),
+			apperrors.WithActions(patLoginCommand(region)),
 		)
 	}
 
@@ -363,7 +551,7 @@ func retryWithPatAuthRetry(ctx context.Context, runner executor.Runner, invocati
 
 	// Retry the invocation
 	fmt.Fprintln(output)
-	fmt.Fprintf(output, "%s %s\n", tui.StateMark("ok"), tui.Bold("授权完成，正在重试..."))
+	fmt.Fprintf(output, "%s %s\n", tui.StateMark("ok"), tui.Bold(i18n.TFor(lang, "授权完成，正在重试...")))
 	fmt.Fprintln(output)
 
 	return runner.Run(ctx, invocation)
@@ -412,16 +600,20 @@ func openPATAuthorizationURI(rawURI string) error {
 	return openBrowserFunc(apperrors.PATAuthorizationURL(rawURI))
 }
 
-func printPATPollDebugResponse(output io.Writer, statusCode int, body []byte) {
+func printPATPollDebugResponse(output io.Writer, statusCode int, body []byte, lang ...string) {
 	if os.Getenv("DWS_DEBUG_PAT_POLL") == "" {
 		return
+	}
+	activeLang := i18n.Lang()
+	if len(lang) > 0 && strings.TrimSpace(lang[0]) != "" {
+		activeLang = lang[0]
 	}
 	trimmed := strings.TrimSpace(string(body))
 	if trimmed == "" {
 		trimmed = "<empty body>"
 	}
 	fmt.Fprintln(output)
-	fmt.Fprintf(output, "  ℹ PAT 轮询接口返回原文 (HTTP %d):\n", statusCode)
+	fmt.Fprintf(output, "  ℹ %s\n", i18n.TfFor(activeLang, "PAT 轮询接口返回原文 (HTTP %d):", statusCode))
 	fmt.Fprintf(output, "    %s\n", trimmed)
 }
 
@@ -502,6 +694,11 @@ func handlePatAuthCheck(
 	configDir string,
 	output io.Writer,
 ) (executor.Result, error) {
+	region := patResolveLoginRegion(ctx, r)
+	ctx = withPATLoginRegion(ctx, region)
+	lang := patDisplayLangForRegion(region)
+	patErr = patErrorForLoginRegion(patErr, region)
+
 	// Parse authorization details from PATError.RawJSON.
 	var patData struct {
 		Code string `json:"code"`
@@ -592,13 +789,13 @@ func handlePatAuthCheck(
 	}
 
 	fmt.Fprintln(output)
-	fmt.Fprintf(output, "%s %s\n", tui.StateMark("warning"), tui.Bold("需要 PAT 授权"))
+	fmt.Fprintf(output, "%s %s\n", tui.StateMark("warning"), tui.Bold(i18n.TFor(lang, "需要 PAT 授权")))
 	if patData.Data.Desc != "" {
 		fmt.Fprintf(output, "  %s %s\n", tui.Dim("ℹ"), patData.Data.Desc)
 	}
 	if patData.Data.URI != "" {
 		authURL := apperrors.PATAuthorizationURL(patData.Data.URI)
-		fmt.Fprintf(output, "  %s 授权链接: %s\n", tui.Dim("🔗"), authURL)
+		fmt.Fprintf(output, "  %s %s\n", tui.Dim("🔗"), i18n.TfFor(lang, "授权链接: %s", authURL))
 		fmt.Fprintln(output)
 		if openBrowser {
 			_ = openPATAuthorizationURI(authURL)
@@ -606,8 +803,8 @@ func handlePatAuthCheck(
 	}
 
 	// Poll the device flow status until user authorizes, rejects, or timeout.
-	fmt.Fprintf(output, "%s %s\n", tui.StateMark("pending"), tui.Bold("等待用户授权..."))
-	fmt.Fprintf(output, "  %s 请在浏览器中完成授权，超时时间: %s\n", tui.Dim("ℹ"), patPollTimeout)
+	fmt.Fprintf(output, "%s %s\n", tui.StateMark("pending"), tui.Bold(i18n.TFor(lang, "等待用户授权...")))
+	fmt.Fprintf(output, "  %s %s\n", tui.Dim("ℹ"), i18n.TfFor(lang, "请在浏览器中完成授权，超时时间: %s", patPollTimeout))
 	fmt.Fprintln(output)
 
 	pollCtx, cancel := context.WithTimeout(ctx, patPollTimeout)
@@ -618,19 +815,19 @@ func handlePatAuthCheck(
 		resolvePATPollInterval(patData.Data.PollIntervalSecs),
 	)
 	if err != nil {
-		fmt.Fprintf(output, "%s 轮询授权状态失败: %v\n", tui.StateMark("error"), err)
+		fmt.Fprintf(output, "%s %s: %v\n", tui.StateMark("error"), i18n.TFor(lang, "轮询授权状态失败"), err)
 		return executor.Result{}, patErr
 	}
 
 	switch status {
 	case authpkg.StatusApproved:
-		fmt.Fprintf(output, "%s %s\n", tui.StateMark("ok"), tui.Bold("授权成功!"))
+		fmt.Fprintf(output, "%s %s\n", tui.StateMark("ok"), tui.Bold(i18n.TFor(lang, "授权成功!")))
 		fmt.Fprintln(output)
 
 		if appCfg != nil {
 			if err := patSaveAppConfig(configDir, appCfg); err != nil {
 				slog.Warn("failed to persist approved app config from PAT", "error", err)
-				fmt.Fprintf(output, "  \u26a0 保存应用配置失败: %v (下次启动可能需要重新授权)\n", err)
+				fmt.Fprintf(output, "  \u26a0 %s: %v (%s)\n", i18n.TFor(lang, "保存应用配置失败"), err, i18n.TFor(lang, "下次启动可能需要重新授权"))
 			}
 		}
 
@@ -640,11 +837,11 @@ func handlePatAuthCheck(
 			tokenData, exchErr := patExchangeCodeForToken(ctx, configDir, authCode)
 			if exchErr != nil {
 				slog.Warn("PAT retry: exchangeCode failed, retrying with existing token", "error", exchErr)
-				fmt.Fprintf(output, "  %s 换取新 token 失败: %v (将使用现有凭证重试)\n", tui.StateMark("warning"), exchErr)
+				fmt.Fprintf(output, "  %s %s: %v (%s)\n", tui.StateMark("warning"), i18n.TFor(lang, "换取新 token 失败"), exchErr, i18n.TFor(lang, "将使用现有凭证重试"))
 			} else {
 				if err := patSaveTokenData(configDir, tokenData); err != nil {
 					slog.Warn("PAT retry: failed to save new token", "error", err)
-					fmt.Fprintf(output, "  %s 保存新 token 失败: %v\n", tui.StateMark("warning"), err)
+					fmt.Fprintf(output, "  %s %s: %v\n", tui.StateMark("warning"), i18n.TFor(lang, "保存新 token 失败"), err)
 				} else {
 					slog.Debug("PAT retry: token refreshed and saved")
 				}
@@ -670,7 +867,7 @@ func handlePatAuthCheck(
 		patSleep(1 * time.Second)
 
 		// Retry the original invocation with pat-retrying flag to prevent recursion.
-		fmt.Fprintf(output, "%s %s\n", tui.StateMark("ok"), tui.Bold("授权完成，正在重试..."))
+		fmt.Fprintf(output, "%s %s\n", tui.StateMark("ok"), tui.Bold(i18n.TFor(lang, "授权完成，正在重试...")))
 		fmt.Fprintln(output)
 		slog.Debug("PAT retry: identity env check",
 			"DWS_CLIENT_ID", os.Getenv("DWS_CLIENT_ID"),
@@ -679,31 +876,31 @@ func handlePatAuthCheck(
 		return r.Run(retryCtx, invocation)
 
 	case authpkg.StatusRejected:
-		fmt.Fprintf(output, "%s %s\n", tui.StateMark("error"), tui.Bold("用户已拒绝授权"))
+		fmt.Fprintf(output, "%s %s\n", tui.StateMark("error"), tui.Bold(i18n.TFor(lang, "用户已拒绝授权")))
 		return executor.Result{}, apperrors.NewAuth(
-			"用户已拒绝授权",
+			i18n.TFor(lang, "用户已拒绝授权"),
 			apperrors.WithReason("pat_auth_rejected"),
-			apperrors.WithHint("用户在浏览器中拒绝了授权请求，请重新执行命令。"),
+			apperrors.WithHint(i18n.TFor(lang, "用户在浏览器中拒绝了授权请求，请重新执行命令。")),
 		)
 
 	case authpkg.StatusExpired:
-		fmt.Fprintf(output, "%s %s\n", tui.StateMark("error"), tui.Bold("授权超时"))
+		fmt.Fprintf(output, "%s %s\n", tui.StateMark("error"), tui.Bold(i18n.TFor(lang, "授权超时")))
 		return executor.Result{}, apperrors.NewAuth(
-			"授权超时",
+			i18n.TFor(lang, "授权超时"),
 			apperrors.WithReason("pat_auth_expired"),
-			apperrors.WithHint("授权链接已过期，请重新执行命令。"),
+			apperrors.WithHint(i18n.TFor(lang, "授权链接已过期，请重新执行命令。")),
 		)
 
 	case authpkg.StatusCancelled:
-		fmt.Fprintf(output, "%s %s\n", tui.StateMark("error"), tui.Bold("操作已取消"))
+		fmt.Fprintf(output, "%s %s\n", tui.StateMark("error"), tui.Bold(i18n.TFor(lang, "操作已取消")))
 		return executor.Result{}, apperrors.NewAuth(
-			"操作已取消",
+			i18n.TFor(lang, "操作已取消"),
 			apperrors.WithReason("pat_auth_cancelled"),
-			apperrors.WithHint("用户取消了授权操作。"),
+			apperrors.WithHint(i18n.TFor(lang, "用户取消了授权操作。")),
 		)
 
 	default:
-		fmt.Fprintf(output, "%s 未知授权状态: %s\n", tui.StateMark("error"), status)
+		fmt.Fprintf(output, "%s %s\n", tui.StateMark("error"), i18n.TfFor(lang, "未知授权状态: %s", status))
 		return executor.Result{}, patErr
 	}
 }
@@ -799,8 +996,10 @@ func pollPatDeviceFlowWithInterval(ctx context.Context, flowID string, configDir
 	if interval <= 0 {
 		interval = patPollInterval
 	}
+	region := patLoginRegionFromContext(ctx)
+	lang := patDisplayLangForRegion(region)
 	pollURL := fmt.Sprintf("%s%s?flowId=%s",
-		authpkg.GetMCPBaseURL(), authpkg.DevicePollPath, url.QueryEscape(flowID))
+		patMCPBaseURL(region), authpkg.DevicePollPath, url.QueryEscape(flowID))
 
 	// Use a client that does NOT follow redirects, so we can detect SSO 302.
 	noRedirectClient := &http.Client{
@@ -823,7 +1022,7 @@ func pollPatDeviceFlowWithInterval(ctx context.Context, flowID string, configDir
 			return authpkg.StatusExpired, "", nil
 		case <-ticker.C:
 			pollCount++
-			fmt.Fprintf(output, "\r%s [%d] 等待授权中...          ", tui.Dim("⟳"), pollCount)
+			fmt.Fprintf(output, "\r%s [%d] %s          ", tui.Dim("⟳"), pollCount, i18n.TFor(lang, "等待授权中..."))
 
 			req, err := patPollNewRequest(ctx, http.MethodGet, pollURL, nil)
 			if err != nil {
@@ -854,7 +1053,7 @@ func pollPatDeviceFlowWithInterval(ctx context.Context, flowID string, configDir
 			var pollResp authpkg.DevicePollResponse
 			if err := json.Unmarshal(bodyBytes, &pollResp); err != nil {
 				slog.Debug("PAT poll: failed to parse response", "error", err, "body", string(bodyBytes))
-				printPATPollDebugResponse(output, resp.StatusCode, bodyBytes)
+				printPATPollDebugResponse(output, resp.StatusCode, bodyBytes, lang)
 				continue
 			}
 
@@ -872,7 +1071,7 @@ func pollPatDeviceFlowWithInterval(ctx context.Context, flowID string, configDir
 				// ParseDeviceFlowStatus normalizes empty+!success to EXPIRED,
 				// so this branch handles truly unknown statuses.
 				fmt.Fprintln(output)
-				printPATPollDebugResponse(output, resp.StatusCode, bodyBytes)
+				printPATPollDebugResponse(output, resp.StatusCode, bodyBytes, lang)
 				return status, "", nil
 			}
 		}

@@ -32,7 +32,7 @@ var formShareRequestTargetFields = []string{"baseId", "tableId", "viewId"}
 // newer fields; absence remains unverified rather than proving a successful update.
 var formShareProvableRequestFields = []string{
 	"enabled", "formName", "formDesc", "authTypeCode", "authData",
-	"submitTimesLimit", "submitTimesUserLimit", "formStartTime", "formEndTime",
+	"submitTimesLimit", "submitTimesUserLimit", "submitTimesUserLimitCount", "formStartTime", "formEndTime",
 	"anonymousSubmit", "loadLastSubmit", "submitRecordViewMode", "replyNotice",
 	"shareUidList", "formCover",
 }
@@ -143,6 +143,12 @@ func inspectFormShareState(raw any, request map[string]any) (invalid, unverified
 	}
 	for _, key := range formShareProvableRequestFields {
 		expected, requested := request[key]
+		if key == "submitTimesUserLimit" {
+			// Clearing the count also clears the frequency, even when that flag was omitted.
+			if count, ok := formShareInteger(request["submitTimesUserLimitCount"]); ok && count == 0 {
+				expected, requested = 0, true
+			}
+		}
 		if !requested {
 			continue
 		}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/dingreceipt"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
@@ -54,6 +55,26 @@ func dingReceiverResult() *contract.ResultSpec {
 		DataSchema:     json.RawMessage(`{"type":"object","description":"指定 DING 的严格接收状态","properties":{"count":{"type":"integer","description":"经验证的接收状态数量"},"receivers":{"type":"array","description":"身份匹配的 DING 接收状态","items":{"type":"object","description":"一名接收人的 DING 确认状态","properties":{"openDingId":{"type":"string","description":"与请求一致的稳定 DING ID"},"confirmedStatus":{"type":"integer","description":"服务端 DING 确认状态码"},"receiverNick":{"type":"string","description":"接收人显示名"}},"required":["openDingId","confirmedStatus","receiverNick"],"additionalProperties":false}}},"required":["count","receivers"],"additionalProperties":false}`),
 		SensitivePaths: []string{"receivers.receiverNick"},
 	}
+}
+
+func dingConfirmResult() *contract.ResultSpec {
+	return &contract.ResultSpec{
+		Outcomes:   []contract.ResultOutcome{contract.ResultOutcomeSuccess, contract.ResultOutcomeFailure},
+		DataSchema: json.RawMessage(`{"type":"object","description":"以本人身份确认收到 DING 的回执","properties":{"openDingId":{"type":"string","description":"已确认的稳定 DING ID"},"confirmed":{"type":"boolean","description":"确认是否成功；重复确认仍返回 true 且确认人数只计一次"}},"required":["openDingId","confirmed"],"additionalProperties":false}`),
+	}
+}
+
+func dingConfirmContract(command, description, intent string, available bool, result *contract.ResultSpec, params []contract.ParamDecl, examples ...string) corecmd.ContractDecl {
+	declaration := dingContract(command, description, intent, available, result, nil, params, examples...)
+	declaration.Selection.AvoidWhen = []string{
+		"确认对象必须是当前登录用户本人有接收关系的 DING；纯发送者或仅抄送者会被服务端以 FORBIDDEN 拒绝",
+		"查询接收状态用 ding +receiver-status；发起或撤回 DING 用对应的发送/撤回命令",
+	}
+	return declaration
+}
+
+func dingConfirmSuccess(data map[string]any, operation, expectedID string) error {
+	return dingreceipt.ValidateConfirm(data, operation, expectedID)
 }
 
 func dingPagination() *contract.PaginationSpec {
