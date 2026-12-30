@@ -26,6 +26,7 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
 	apperrors "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/errors"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/i18n"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/calendarcompat"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/cmdutil"
@@ -36,6 +37,8 @@ func parseMillis(field, value string) (int64, error) {
 }
 
 // ── event: 日程 ──────────────────────────────────────────────
+
+const maxAgendaDays = 365
 
 // EventList → list_calendar_events
 var EventList = shortcut.Shortcut{
@@ -68,12 +71,13 @@ var EventList = shortcut.Shortcut{
 			UseWhen:      []string{"当你想了解某人（默认自己）在某段时间内的日程安排、看看今天/本周有哪些会时使用；可传 --start/--end 圈定时间范围、--calendar-id 指定日历，返回该区间内的日程列表（含日程 ID，可配合 +get 看详情）。"},
 			AvoidWhen:    []string{"需要该 Shortcut 未公开的底层参数、原始响应或不同执行语义时，改用对应原子命令"},
 			Examples: []string{
-				"dws calendar +agenda",
+				"dws calendar +agenda --days 7",
 				"dws calendar +agenda --start \"2026-03-10T00:00:00+08:00\" --end \"2026-03-31T23:59:59+08:00\" --limit 50",
 			},
 		},
 	},
 	Flags: []shortcut.Flag{
+		{Name: "days", Type: shortcut.FlagInt, Aliases: []string{"in-days"}, Desc: i18n.Tf("从今天起查到 N 天后当天结束（0–%d，0 仅今天），按 DWS_TIMEZONE（默认 Asia/Shanghai）计算。--days 和 --in-days 二选一，不能与 --start 或 --end 同用", maxAgendaDays)},
 		{Name: "start", Type: shortcut.FlagString, Desc: "开始时间 ISO-8601；支持日期、本地日期时间、RFC3339 或秒/毫秒时间戳，且 end 晚于 start；默认今天 00:00"},
 		{Name: "end", Type: shortcut.FlagString, Desc: "结束时间 ISO-8601；支持日期、本地日期时间、RFC3339 或秒/毫秒时间戳，且 end 晚于 start；默认今天 23:59"},
 		{Name: "calendar-id", Type: shortcut.FlagString, Desc: "日历 ID (默认 primary 主日历)"},
@@ -81,7 +85,7 @@ var EventList = shortcut.Shortcut{
 		{Name: "limit", Type: shortcut.FlagInt, Desc: "每页返回条数（服务端默认 100）；limit 必须在 1-100 之间"},
 	},
 	Tips: []string{
-		`dws calendar +agenda`,
+		`dws calendar +agenda --days 7`,
 		`dws calendar +agenda --start "2026-03-10T00:00:00+08:00" --end "2026-03-31T23:59:59+08:00" --limit 50`,
 	},
 	Execute: func(rt *shortcut.RuntimeContext) error {
@@ -103,11 +107,28 @@ var EventList = shortcut.Shortcut{
 }
 
 // calendarAgendaParams is the explicit adapter from the published composite
-// Shortcut properties (start/end) to list_calendar_events RPC properties
+// Shortcut properties (start/end or days) to list_calendar_events RPC properties
 // (startTime/endTime). The public Schema property names predate this adapter
 // and remain stable for backwards compatibility.
 func calendarAgendaParams(rt *shortcut.RuntimeContext, now time.Time) (map[string]any, error) {
 	params := map[string]any{}
+	if rt.Changed("calendar-id") {
+		params["calendarId"] = rt.Str("calendar-id")
+	}
+	if rt.Changed("cursor") {
+		params["cursor"] = rt.Str("cursor")
+	}
+	if rt.Changed("limit") {
+		params["limit"] = rt.Int("limit")
+	}
+	if rt.Changed("days") || rt.Changed("in-days") {
+		start, end, err := cmdutil.CalendarListDayWindow(now, rt.IntFirst("days", "in-days"))
+		if err != nil {
+			return nil, err
+		}
+		params["startTime"], params["endTime"] = start, end
+		return params, nil
+	}
 	if rt.Changed("start") {
 		ms, err := cmdutil.ParseCalendarListBoundary("start", rt.Str("start"))
 		if err != nil {
@@ -125,15 +146,6 @@ func calendarAgendaParams(rt *shortcut.RuntimeContext, now time.Time) (map[strin
 		params["endTime"] = ms
 	} else {
 		params["endTime"] = time.Date(now.Year(), now.Month(), now.Day(), 23, 59, 59, 0, now.Location()).UnixMilli()
-	}
-	if rt.Changed("calendar-id") {
-		params["calendarId"] = rt.Str("calendar-id")
-	}
-	if rt.Changed("cursor") {
-		params["cursor"] = rt.Str("cursor")
-	}
-	if rt.Changed("limit") {
-		params["limit"] = rt.Int("limit")
 	}
 	if params["endTime"].(int64) <= params["startTime"].(int64) {
 		return nil, apperrors.NewValidation("--end 必须晚于 --start")
@@ -930,15 +942,21 @@ func bookSearchFirst(m map[string]any, keys ...string) (any, bool) {
 func init() {
 	EventList.Contract.Parameters = []contract.ParamDecl{
 		{Name: "start", Property: "start"}, {Name: "end", Property: "end"},
+		{Name: "days", Property: "days"},
 		{Name: "calendar-id", Property: "calendarId"}, {Name: "cursor", Property: "cursor"}, {Name: "limit", Property: "limit"},
 	}
 	EventList.Validate = func(rt *shortcut.RuntimeContext) error {
-		if !rt.Changed("limit") {
-			return nil
+		if rt.Changed("days") && rt.Changed("in-days") {
+			return apperrors.NewValidation(i18n.T("--days 和 --in-days 只能指定一个"))
+		}
+		if days := rt.IntFirst("days", "in-days"); days < 0 || days > maxAgendaDays {
+			return apperrors.NewValidation(i18n.Tf("--days 或 --in-days 必须是 0 到 %d 之间的整数", maxAgendaDays))
 		}
 		return rt.RangeInt("limit", 1, 100)
 	}
 	EventList.Constraints = []shortcut.Constraint{
+		{Kind: shortcut.ConstraintMutuallyExclusive, Flags: []string{"days", "start"}, PresenceOnly: true},
+		{Kind: shortcut.ConstraintMutuallyExclusive, Flags: []string{"days", "end"}, PresenceOnly: true},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"start", "end"}, Description: "支持日期、本地日期时间、RFC3339 或秒/毫秒时间戳，且 end 晚于 start"},
 		{Kind: shortcut.ConstraintCustom, Flags: []string{"limit"}, Description: "limit 必须在 1-100 之间"},
 	}

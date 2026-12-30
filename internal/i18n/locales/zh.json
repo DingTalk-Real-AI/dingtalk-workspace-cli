@@ -1,4 +1,7 @@
 {
+  "从今天起查到 N 天后当天结束（0–%d，0 仅今天），按 DWS_TIMEZONE（默认 Asia/Shanghai）计算。--days 和 --in-days 二选一，不能与 --start 或 --end 同用": "从今天起查到 N 天后当天结束（0–%d，0 仅今天），按 DWS_TIMEZONE（默认 Asia/Shanghai）计算。--days 和 --in-days 二选一，不能与 --start 或 --end 同用",
+  "--days 和 --in-days 只能指定一个": "--days 和 --in-days 只能指定一个",
+  "--days 或 --in-days 必须是 0 到 %d 之间的整数": "--days 或 --in-days 必须是 0 到 %d 之间的整数",
   "   当前组织未授权您通过 CLI 访问个人数据。": "   当前组织未授权您通过 CLI 访问个人数据。",
   "   组织主管理员：": "   组织主管理员：",
   "   请检查网络连接后重试。": "   请检查网络连接后重试。",

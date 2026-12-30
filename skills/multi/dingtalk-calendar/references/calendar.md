@@ -12,6 +12,7 @@
 
 - **原子命令分组**：`event`（日程）、`attendee`（参会人）、`room`（会议室）、`busy`（闲忙）、`attachment`（日程附件）、`book`（我能看哪些日历本）、`acl`（我的日历共享给了谁）。可直接使用下列 `+` 快捷命令；**禁止**只执行 `dws calendar`（无子命令）。
 - **个人日程 / 给自己留时间块 / 专注时段**：统一走 **`dws calendar event create`**。当前**没有**单独的 `personal schedule create` / `calendar create` 命令。
+- **从今天起查到 N 天后**用 `dws calendar +agenda --days 7 --format json`，包含今天和之后 7 天，共 8 个自然日。`--in-days` 是同义参数，例如 `--in-days 3` 共查 4 天。N 为 0–365 的整数，0 只查今天。按 `DWS_TIMEZONE`（默认 `Asia/Shanghai`）取日界。两种写法只能选一个，不能与 `--start` 或 `--end` 同用。
 - **按日期查日程**：`dws calendar +agenda --start 2026-11-20 --end 2026-11-21 --format json` 查询 20 日和 21 日两天。`+agenda` 和 `event list` 的纯日期 `--end` 包含当天，起止同日查全天，无需手动加一天。日期和本地时间使用 `DWS_TIMEZONE`（默认 `Asia/Shanghai`）。带时刻的上界保持原值，支持 RFC3339 偏移及 10 位秒或 13 位毫秒时间戳。
 - **查我的日程**：优先 `python scripts/calendar_today_agenda.py [today|yesterday|tomorrow|week] --format json`；脚本先发现一次日历本，再完整查询自己的钉钉和邮箱日历。CLI 降级必须采用下文「查询日程列表」的同一流程，不能只查默认主日历。
 - **查循环日程实例**：`dws calendar event instances --id <EVENT_ID> --start "<ISO-8601>" --end "<ISO-8601>" --format json`，用于按时间范围展开重复日程的每一个实例。**注意：此接口只能查询重复性日程；普通非循环日程将查不到任何实例信息。**

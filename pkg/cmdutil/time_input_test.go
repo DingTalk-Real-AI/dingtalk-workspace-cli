@@ -70,6 +70,45 @@ func TestCrossPlatformCoverageCalendarListBoundary(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageCalendarListDayWindow(t *testing.T) {
+	for _, tc := range []struct {
+		zone, now, start, end string
+		days                  int
+	}{
+		{"", "2026-12-31T16:00:00Z", "2027-01-01T00:00:00+08:00", "2027-01-02T00:00:00+08:00", 0},
+		{"America/Santiago", "2026-09-06T12:00:00Z", "2026-09-06T01:00:00-03:00", "2026-09-07T00:00:00-03:00", 0},
+		{"America/Santiago", "2026-09-02T12:00:00Z", "2026-09-02T00:00:00-04:00", "2026-09-06T01:00:00-03:00", 3},
+		{"Asia/Amman", "2021-10-28T22:30:00Z", "2021-10-29T00:00:00+03:00", "2021-10-30T00:00:00+02:00", 0},
+		{"Asia/Amman", "2021-10-21T12:00:00Z", "2021-10-21T00:00:00+03:00", "2021-10-29T00:00:00+03:00", 7},
+	} {
+		t.Run(tc.zone+"/"+tc.now, func(t *testing.T) {
+			t.Setenv("DWS_TIMEZONE", tc.zone)
+			now, err := time.Parse(time.RFC3339, tc.now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			start, end, err := CalendarListDayWindow(now, tc.days)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for want, got := range map[string]int64{tc.start: start, tc.end: end} {
+				bound, err := time.Parse(time.RFC3339, want)
+				if err != nil || got != bound.UnixMilli() {
+					t.Fatalf("boundary = %v, want %s (%v)", time.UnixMilli(got).UTC(), want, err)
+				}
+			}
+		})
+	}
+	t.Setenv("DWS_TIMEZONE", "bad/zone")
+	if _, _, err := CalendarListDayWindow(time.Now(), 0); err == nil {
+		t.Fatal("accepted invalid timezone")
+	}
+	t.Setenv("DWS_TIMEZONE", "UTC")
+	if _, _, err := CalendarListDayWindow(time.Unix(253402300800, 0), 0); err == nil {
+		t.Fatal("accepted a date outside the four-digit year range")
+	}
+}
+
 func TestCrossPlatformCoverageGlobalFlagSuggestionDistance(t *testing.T) {
 	root := &cobra.Command{Use: "dws"}
 	root.PersistentFlags().String("client-id", "", "")
