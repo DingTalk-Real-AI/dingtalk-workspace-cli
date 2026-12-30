@@ -385,6 +385,16 @@ func attendanceCheckResultUsers(rt *shortcut.RuntimeContext) []string {
 	return rt.StrSlice("users")
 }
 
+const (
+	checkRecordUsersDesc = "用户 ID，兼容 --user，多个 ID 以逗号分隔。显式指定时不能为空，用户 ID 不能重复。省略时查询当前登录用户本人"
+	checkRecordStartDesc = "--start 和 --end 须成对提供，格式 YYYY-MM-DD。仅显式指定一人时可同时省略，默认查本地当天"
+	checkRecordEndDesc   = "--end 必须是 YYYY-MM-DD，不能早于 --start，且与 --start 跨度不超过 1 个月"
+)
+
+func checkRecordToday(rt *shortcut.RuntimeContext) bool {
+	return !rt.Changed("start") && !rt.Changed("end") && len(rt.StrSlice("users")) == 1
+}
+
 // CheckRecord 查询打卡流水（query_check_record）。
 var CheckRecord = shortcut.Shortcut{
 	Service:     "attendance",
@@ -419,20 +429,26 @@ var CheckRecord = shortcut.Shortcut{
 		},
 	},
 	Flags: []shortcut.Flag{
-		{Name: "users", Type: shortcut.FlagStringSlice, Desc: "省略时查询当前登录用户本人；显式指定时，--users 不能为空，用户 ID 不能重复，逗号分隔"},
-		{Name: "start", Type: shortcut.FlagString, Desc: "--start 必须是 YYYY-MM-DD", Required: true},
-		{Name: "end", Type: shortcut.FlagString, Desc: "--end 必须是 YYYY-MM-DD，不能早于 --start，且与 --start 跨度不超过 1 个月", Required: true},
+		{Name: "users", Type: shortcut.FlagStringSlice, Desc: checkRecordUsersDesc},
+		{Name: "start", Type: shortcut.FlagString, Desc: checkRecordStartDesc},
+		{Name: "end", Type: shortcut.FlagString, Desc: checkRecordEndDesc},
 	},
 	Constraints: []shortcut.Constraint{
-		{Kind: shortcut.ConstraintCustom, Flags: []string{"users"}, Description: "省略时查询本人；显式传入 --users 时不能为空，用户 ID 不能重复"},
-		{Kind: shortcut.ConstraintCustom, Flags: []string{"start"}, Description: "--start 必须是 YYYY-MM-DD"},
-		{Kind: shortcut.ConstraintCustom, Flags: []string{"end"}, Description: "--end 必须是 YYYY-MM-DD，不能早于 --start，且与 --start 跨度不超过 1 个月"},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"users"}, Description: checkRecordUsersDesc},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"start"}, Description: checkRecordStartDesc},
+		{Kind: shortcut.ConstraintCustom, Flags: []string{"end"}, Description: checkRecordEndDesc},
 	},
 	Validate: func(rt *shortcut.RuntimeContext) error {
 		if rt.Changed("users") {
 			if err := attendanceValidateUserIDs(rt.StrSlice("users"), 0); err != nil {
 				return err
 			}
+		}
+		if checkRecordToday(rt) {
+			return nil
+		}
+		if rt.Str("start") == "" || rt.Str("end") == "" {
+			return fmt.Errorf("请同时提供 --start 和 --end，仅显式指定一人时可同时省略以查询本地当天")
 		}
 		return attendanceValidateMonthRange(rt.Str("start"), rt.Str("end"))
 	},
@@ -442,11 +458,16 @@ var CheckRecord = shortcut.Shortcut{
 		if err != nil {
 			return err
 		}
-		from, err := dayDateTime(rt.Str("start"))
+		start, end := rt.Str("start"), rt.Str("end")
+		if checkRecordToday(rt) {
+			start = time.Now().Format(time.DateOnly)
+			end = start
+		}
+		from, err := dayDateTime(start)
 		if err != nil {
 			return err
 		}
-		to, err := dayDateTime(rt.Str("end"))
+		to, err := dayDateTime(end)
 		if err != nil {
 			return err
 		}
@@ -468,8 +489,8 @@ var CheckRecord = shortcut.Shortcut{
 		if err := attendanceValidatePositiveIntegerIDs(items, operation, "id"); err != nil {
 			return err
 		}
-		startMillis, _ := dayMillis(rt.Str("start"))
-		endMillis, _ := dateToMillis(rt.Str("end"), true)
+		startMillis, _ := dayMillis(start)
+		endMillis, _ := dateToMillis(end, true)
 		if err := attendanceValidateUserAndTimeBinding(items, operation, users, "userId", "userCheckTime", startMillis, endMillis); err != nil {
 			return err
 		}

@@ -620,6 +620,23 @@ func TestGeneratedParamAliasesAreWellFormed(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageAttendanceCheckRecordUserAlias(t *testing.T) {
+	const path = "attendance +check-record"
+	entry, _ := LookupParamAlias(path)
+	if target, ok := entry.ResolveAlias("user"); !ok || target != "users" || entry.IsBlocked("user") {
+		t.Fatalf("--user must resolve to --users on %s: %+v", path, entry)
+	}
+	params := []ParameterSpec{{Name: "users"}}
+	publishParameterAliases(&cobra.Command{}, path, params)
+	if !containsParamAlias(params[0].Aliases, "user") {
+		t.Fatalf("Schema users.aliases = %v, missing user", params[0].Aliases)
+	}
+	other, _ := LookupParamAlias("attendance +list-approve")
+	if !other.IsBlocked("user") {
+		t.Fatal("--user must stay blocked on +list-approve")
+	}
+}
+
 func TestCrossPlatformCoveragePublishedSpaceWorkspaceAliasesRemainExecutable(t *testing.T) {
 	docCommands := []string{
 		"doc +access-change",

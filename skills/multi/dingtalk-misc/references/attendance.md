@@ -27,7 +27,7 @@
 | 用户意图 | 推荐入口 | 关键参数/边界 |
 |---|---|---|
 | 某人某天个人考勤详情 | `dws attendance record get` | `--user <userId> --date YYYY-MM-DD`；返回详情，不替代跨日统计 |
-| 原始打卡流水：实际时间、地点、定位方式 | `dws attendance +check-record` | `[--users <ids>] --start YYYY-MM-DD --end YYYY-MM-DD`；区间不超过 1 个月 |
+| 原始打卡流水：实际时间、地点、定位方式 | `dws attendance +check-record` | `--user <id>` 或 `--users <ids>`。仅显式指定一人时可省略日期，默认查本地当天。其他情况须同时给出 `--start YYYY-MM-DD --end YYYY-MM-DD`，区间不超过 1 个月 |
 | 打卡判定：Normal/Late/Early/NotSigned/Absenteeism | `dws attendance +check-result` | `[--users <ids>] --start <日期或时间> [--end <日期或时间>]`，跨度不超过 1 个月，最多 100 人，`--limit 1..1000 --offset >=0` |
 | 周/月摘要 | `dws attendance summary` | `--user <id> --date <日期> --stats-type week\|month` |
 | 当天适用考勤组、范围与规则 | `dws attendance rules` | `--date YYYY-MM-DD` 或 `YYYY-MM-DD HH:mm:ss` |

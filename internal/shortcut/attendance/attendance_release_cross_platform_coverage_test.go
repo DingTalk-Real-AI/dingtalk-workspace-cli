@@ -124,6 +124,48 @@ func TestCrossPlatformCoverageAttendanceRequestBindingMatrices(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageAttendanceCheckRecordSingleUser(t *testing.T) {
+	for _, tc := range []struct {
+		name, wantID string
+		args         []string
+	}{
+		{"one explicit user", "u1", []string{"--users", "u1"}},
+		{"implicit self", "", []string{}},
+		{"multiple users", "", []string{"--users", "u1,u2"}},
+		{"empty user", "", []string{"--users="}},
+		{"only start", "", []string{"--users", "u1", "--start", "2026-01-01"}},
+		{"only end", "", []string{"--users", "u1", "--end", "2026-01-01"}},
+		{"explicit empty dates", "", []string{"--users", "u1", "--start=", "--end="}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &attendanceCoverageCaller{text: `{"success":true,"result":[]}`}
+			helpers.InitDepsForTest(t, caller)
+			cmd := corecmd.New(shortcut.FromShortcut(CheckRecord))
+			cmd.SetArgs(tc.args)
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			before := time.Now().Format(time.DateOnly)
+			err := corecmd.ExecuteForTest(cmd)
+			if tc.wantID == "" {
+				if apperrors.ExitCode(err) != 3 || caller.calls != 0 {
+					t.Fatalf("expected validation before any read, err=%v calls=%d", err, caller.calls)
+				}
+				return
+			}
+			if err != nil || caller.calls != 1 || caller.tools[0] != "query_check_record" {
+				t.Fatalf("err=%v tools=%v", err, caller.tools)
+			}
+			req := caller.arguments[0]["QueryCheckRecordRequest"].(map[string]any)
+			ids := req["userIds"].([]string)
+			from := req["checkDateFrom"]
+			if len(ids) != 1 || ids[0] != tc.wantID || req["checkDateTo"] != from ||
+				(from != before+" 00:00:00" && from != time.Now().Format(time.DateOnly)+" 00:00:00") {
+				t.Fatalf("expected one user for today only, got %#v", req)
+			}
+		})
+	}
+}
+
 func TestCrossPlatformCoverageAttendanceCheckRecordActualTimeBinding(t *testing.T) {
 	const startMillis, endMillis = int64(1000), int64(2000)
 	items := []map[string]any{{"id": 1, "userId": "u1", "workDate": startMillis - 24*60*60*1000, "userCheckTime": startMillis}}
