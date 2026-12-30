@@ -1017,6 +1017,33 @@ func TestCrossPlatformCoverageAllReviewedParamAliasGuardsReachRuntimeContract(t 
 	}
 }
 
+func TestCrossPlatformCoverageTodoUpdateRejectsDone(t *testing.T) {
+	for _, flags := range [][]string{
+		{"--done", "false"},
+		{"--done", "2026-12-25", "--dry-run"},
+		{"--done", "2026-12-25T10:00:00+08:00", "--dry-run"},
+		{"--done=2026-12-25T10:00:00+08:00", "--dry-run"},
+	} {
+		t.Run(strings.Join(flags, " "), func(t *testing.T) {
+			caller := &paramAliasCaptureCaller{}
+			args := append([]string{"todo", "+update", "--task-id", "task-1"}, flags...)
+			ctx, err := executeParamAliasE2E(t, caller, args...)
+			var appErr *apperrors.Error
+			if !stderrors.As(err, &appErr) || appErr.Category != apperrors.CategoryValidation ||
+				appErr.Reason != "blocked_flag" || apperrors.ExitCode(err) != 3 {
+				t.Fatalf("expected validation/blocked_flag exit 3, got %v", err)
+			}
+			if ctx == nil || !reflect.DeepEqual(ctx.Args, args) || len(caller.calls) != 0 {
+				t.Fatalf("expected unchanged arguments and no dispatch, got context %+v, calls %v", ctx, caller.calls)
+			}
+			if !strings.Contains(appErr.Hint, "dws todo +complete --task-id") ||
+				!strings.Contains(appErr.Hint, "dws todo +reopen --task-id") || strings.Contains(appErr.Hint, "--due") {
+				t.Fatalf("unexpected completion guidance %q", appErr.Hint)
+			}
+		})
+	}
+}
+
 func TestCrossPlatformCoverageDriveDownloadOutputDirBlocked(t *testing.T) {
 	for _, flags := range [][]string{{"--output-dir", "downloads"}, {"--output-dir=downloads/"}} {
 		caller := &paramAliasCaptureCaller{}
