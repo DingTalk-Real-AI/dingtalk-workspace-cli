@@ -18,10 +18,14 @@ import (
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/output"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/shortcut/internal/collabpaging"
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/cmdutil"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/paging"
 )
 
-const oaApprovalListDateLayout = "2006-01-02"
+const (
+	oaApprovalListDateLayout = "2006-01-02"
+	oaListTimeFormat         = "支持 yyyy-MM-dd、yyyy/MM/dd、yyyyMMdd、日期时间和 RFC3339，10 位正整数按 Unix 秒解析，13 位正整数按 Unix 毫秒解析"
+)
 
 var oaPendingZone = time.FixedZone("Asia/Shanghai", 8*3600)
 
@@ -74,8 +78,10 @@ func oaApprovalListParamDecls(options oaApprovalListOptions) []contract.ParamDec
 
 func oaApprovalListFlags(options oaApprovalListOptions) []shortcut.Flag {
 	pageDefault, limitDefault := "1", "20"
+	timeFormat := oaListTimeFormat + "，请求按上海日期筛选"
 	if options.includeLegacyRange {
 		pageDefault, limitDefault = "", ""
+		timeFormat = "格式 yyyy-MM-dd"
 	}
 	flags := []shortcut.Flag{
 		{Name: "page", Type: shortcut.FlagString, Default: pageDefault, Desc: "分页页码；必须大于 0"},
@@ -83,10 +89,10 @@ func oaApprovalListFlags(options oaApprovalListOptions) []shortcut.Flag {
 		{Name: "query", Type: shortcut.FlagString, Desc: "关键字搜索"},
 		{Name: "process-code", Type: shortcut.FlagString, Desc: "审批模板 code"},
 		{Name: "originator-user-id", Type: shortcut.FlagString, Desc: "审批单发起人 userId"},
-		{Name: "create-time-from", Type: shortcut.FlagString, Desc: "发起时间起始，格式 yyyy-MM-dd"},
-		{Name: "create-time-to", Type: shortcut.FlagString, Desc: "发起时间截止，格式 yyyy-MM-dd（含当日）"},
-		{Name: "finish-time-from", Type: shortcut.FlagString, Desc: "审批完成时间起始，格式 yyyy-MM-dd"},
-		{Name: "finish-time-to", Type: shortcut.FlagString, Desc: "审批完成时间截止，格式 yyyy-MM-dd（含当日）"},
+		{Name: "create-time-from", Type: shortcut.FlagString, Desc: "发起时间起始，" + timeFormat},
+		{Name: "create-time-to", Type: shortcut.FlagString, Desc: "发起时间截止，" + timeFormat + "（含当日）"},
+		{Name: "finish-time-from", Type: shortcut.FlagString, Desc: "审批完成时间起始，" + timeFormat},
+		{Name: "finish-time-to", Type: shortcut.FlagString, Desc: "审批完成时间截止，" + timeFormat + "（含当日）"},
 	}
 	if options.includeCreateAliases {
 		for i := range flags {
@@ -156,6 +162,31 @@ func oaApprovalListStringValue(rt *shortcut.RuntimeContext, name string, options
 	return value
 }
 
+func oaApprovalListBound(flag, value string, options oaApprovalListOptions) (time.Time, error) {
+	// A date is already an OA calendar day. Only a date-only upper bound
+	// includes the entire day when compared with an explicit instant.
+	layouts := []string{oaApprovalListDateLayout, "2006/01/02", "20060102"}
+	if options.includeLegacyRange {
+		layouts = layouts[:1] // +list-pending keeps its strict yyyy-MM-dd fields.
+	} else {
+		value = strings.Trim(value, "\"'")
+	}
+	for _, layout := range layouts {
+		day, err := time.ParseInLocation(layout, value, oaPendingZone)
+		if err != nil {
+			continue
+		}
+		if strings.HasSuffix(flag, "-to") {
+			day = day.AddDate(0, 0, 1).Add(-time.Nanosecond)
+		}
+		return day, nil
+	}
+	if options.includeLegacyRange {
+		return time.Time{}, apperrors.NewValidation("--" + flag + " 必须是 yyyy-MM-dd 格式，例如 2026-08-01；此日期字段不接受 epoch 时间戳")
+	}
+	return cmdutil.ParseFlexibleTime(flag, value)
+}
+
 func validateOAApprovalList(rt *shortcut.RuntimeContext, options oaApprovalListOptions) error {
 	page, err := parseOAApprovalListPage(rt, "page", 1)
 	if err != nil {
@@ -173,24 +204,22 @@ func validateOAApprovalList(rt *shortcut.RuntimeContext, options oaApprovalListO
 			return apperrors.NewValidation("--start 必须为正值且不能晚于 --end；支持日期、日期时间、RFC3339 或正整数 epoch 毫秒范围")
 		}
 	}
+	bounds := make(map[string]time.Time, 4)
 	for _, flag := range []string{"create-time-from", "create-time-to", "finish-time-from", "finish-time-to"} {
 		value := oaApprovalListStringValue(rt, flag, options)
 		if value == "" {
 			continue
 		}
-		if _, err := time.Parse(oaApprovalListDateLayout, value); err != nil {
-			return apperrors.NewValidation("--" + flag + " 必须是 yyyy-MM-dd 格式，例如 2026-08-01；此日期字段不接受 epoch 时间戳")
+		bound, err := oaApprovalListBound(flag, value, options)
+		if err != nil {
+			return err
 		}
+		bounds[flag] = bound
 	}
 	for _, pair := range [][2]string{{"create-time-from", "create-time-to"}, {"finish-time-from", "finish-time-to"}} {
-		fromRaw := oaApprovalListStringValue(rt, pair[0], options)
-		toRaw := oaApprovalListStringValue(rt, pair[1], options)
-		if fromRaw == "" || toRaw == "" {
-			continue
-		}
-		from, _ := time.Parse(oaApprovalListDateLayout, fromRaw)
-		to, _ := time.Parse(oaApprovalListDateLayout, toRaw)
-		if from.After(to) {
+		from, hasFrom := bounds[pair[0]]
+		to, hasTo := bounds[pair[1]]
+		if hasFrom && hasTo && from.After(to) {
 			return apperrors.NewValidation("--" + pair[0] + " 不能晚于 --" + pair[1])
 		}
 	}
@@ -203,6 +232,12 @@ func oaApprovalListParams(rt *shortcut.RuntimeContext, options oaApprovalListOpt
 	params := map[string]any{"pageNumber": page, "pageSize": limit}
 	for _, binding := range oaApprovalListStringProperties {
 		if value := oaApprovalListStringValue(rt, binding.flag, options); value != "" {
+			switch binding.flag {
+			case "create-time-from", "create-time-to", "finish-time-from", "finish-time-to":
+				// Validate checked the instants before projection to OA's date-only fields.
+				bound, _ := oaApprovalListBound(binding.flag, value, options)
+				value = bound.In(oaPendingZone).Format(oaApprovalListDateLayout)
+			}
 			params[binding.property] = value
 		}
 	}
@@ -449,7 +484,7 @@ func oaNumberedInstanceShortcut(command, tool, description, intent string, optio
 		Constraints: []shortcut.Constraint{
 			{Kind: shortcut.ConstraintCustom, Flags: []string{"page"}, Description: "--page 必须大于 0"},
 			{Kind: shortcut.ConstraintCustom, Flags: []string{"limit"}, Description: "--limit 必须在 1-100"},
-			{Kind: shortcut.ConstraintCustom, Flags: []string{"create-time-from", "create-time-to", "finish-time-from", "finish-time-to"}, Description: "日期格式 yyyy-MM-dd，如 2026-08-01；不接受 epoch；同类起始不晚于截止，截止含当日；允许单端，省略不在 CLI 补默认窗口；create-time 筛选创建时间，finish-time 筛选审批完成时间"},
+			{Kind: shortcut.ConstraintCustom, Flags: []string{"create-time-from", "create-time-to", "finish-time-from", "finish-time-to"}, Description: oaListTimeFormat + "。无时区的日期时间按 DWS_TIMEZONE（默认上海）解释。纯日期截止按上海当日日末比较，显式截止时刻按实际时刻比较，同类起始不能晚于截止。请求按上海日期筛选，create-time 指创建时间，finish-time 指审批完成时间。允许单端，省略时 CLI 不补默认窗口。"},
 		},
 		Tips: []string{"dws oa " + command + " --page 1 --limit 20"},
 	}

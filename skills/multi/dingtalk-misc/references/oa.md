@@ -41,9 +41,9 @@
 
 创建日期 `--create-time-from/to` 对应 `createTimeFrom/To`；审批完成日期 `--finish-time-from/to` 对应 `finishTimeFrom/To`，不能互换。“我处理过”是角色来源；创建、审批完成日期均不保证是个人办理日期，需先核实端点能力。
 
-日期为 `yyyy-MM-dd`（如 `2026-11-20`），不接受 epoch。截止含当日，可传单端，起始不晚于截止。服务端缺省不代表本月。
+`+list-submitted`、`+list-executed`、`+list-cc` 支持 yyyy-MM-dd、yyyy/MM/dd、yyyyMMdd 和 RFC3339。正整数 10 位为 Unix 秒，13 位为 Unix 毫秒。无时区日期时间按 `DWS_TIMEZONE`（默认上海）解释。纯日期截止取上海日末，显式时刻按原值比较。起始不晚于截止。请求按上海日期筛选，支持单端，缺省不代表本月。
 
-- `dws oa +list-executed --create-time-from 2026-11-20 --create-time-to 2026-11-30`：按创建日期筛选。仅此快捷叶子的隐藏兼容拼写 `--start/--end` 等义于创建日期；Agent 优先使用公开的 `--create-time-from/to`。按完成日期筛选请用 `--finish-time-from/to`。
+- `dws oa +list-executed --create-time-from 2026-11-20 --create-time-to 2026-11-30` 按创建日期筛选。上述三条命令的 `--start/--end` 仅对应创建日期，优先用 `--create-time-from/to`。完成日期用 `--finish-time-from/to`。
 - `dws oa +list-pending` 无时间筛选时查上海日期 90 天前至今天的待审批。`--start 2026-11-27` 查至今天，可加 `--end`。两者支持日期、日期时间、RFC3339 或正整数毫秒，按上海日期筛选创建时间。`--create-time-from/to` 逐端优先，合并后起始不晚于截止。
 - 需要直接按日期查待办：`dws oa approval list-pending --create-time-from 2026-11-20 --create-time-to 2026-11-30`。
 - `+my-initiated` 当前不要求起止时间。需要“这个月发起的审批”，先按用户时区明确自然月边界，再用 `dws oa +list-submitted --create-time-from 2026-11-01 --create-time-to 2026-11-30`；不要把无时间的 `+my-initiated` 当成本月筛选。
