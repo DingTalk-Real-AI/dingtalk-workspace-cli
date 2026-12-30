@@ -193,7 +193,7 @@ dws aitable advperm role-delete --base-id BASE_ID --role-id ROLE_ID --yes --form
 | `"2"` | 用户 | 内部 UID，使用只含 ASCII 十进制数字的正 int64 字符串（1 到 9223372036854775807） |
 | `"3"` | 组织 | orgid |
 | `"4"` | 部门 | 部门 id |
-| `"5"` | 虚拟组 | 虚拟组 id |
+| `"5"` | 虚拟组 | 使用可信来源返回的完整 `productCode@idInProduct`，如 `team@group123`。产品编码为 `conv`、`cf`、`cal`、`team` 或 `gg`，产品内 ID 非空且不含空白字符。仅有裸 ID 或 `gg:group123` 时先核实完整 ID，禁止自行补前缀、替换分隔符或切换成员类型试错。 |
 | `"6"` | 角色组 | 角色组 id |
 | `"8"` | 动态组 | 动态组 id |
 

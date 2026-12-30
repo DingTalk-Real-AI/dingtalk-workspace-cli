@@ -73,6 +73,34 @@ func TestCrossPlatformCoverageRoleMemberUIDBoundaries(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageRoleMemberGenericGroupIDs(t *testing.T) {
+	for _, id := range []string{
+		"group123", "gg:group123", "gg:gg@group123", "@group123", "gg@", "gg@  ",
+		"gg @group123", "gg@ group123", "gg@group\u3000123", "unknown@group123",
+	} {
+		t.Run(id, func(t *testing.T) {
+			members := []any{
+				map[string]any{"id": "12345", "memberType": "2"},
+				map[string]any{"id": id, "memberType": " 5 "},
+			}
+			err := NormalizeRoleMembers(members)
+			if err == nil || !strings.Contains(err.Error(), "--members[1].id") || !strings.Contains(err.Error(), "productCode@idInProduct") {
+				t.Fatalf("error = %v, want indexed virtual group ID format", err)
+			}
+		})
+	}
+
+	for _, id := range []string{"gg@group123", "team@001", "conv@cidExample==", "cal@calendar@host", "cf@meeting-1"} {
+		group := map[string]any{"id": " " + id + " ", "memberType": " 5 ", "memberIdBelongOrgId": float64(7)}
+		if err := NormalizeRoleMembers([]any{group}); err != nil {
+			t.Fatalf("valid group %q: %v", id, err)
+		}
+		if group["id"] != id || group["memberType"] != "5" || group["memberIdBelongOrgId"] != float64(7) {
+			t.Fatalf("group identity changed after trimming: %v", group)
+		}
+	}
+}
+
 func TestCrossPlatformCoverageDashboardRootColumnsPreserveJSONType(t *testing.T) {
 	payload := func(version any, verified bool) map[string]any {
 		return map[string]any{"data": map[string]any{"baseId": "base", "dashboardId": "dashboard", "meta": map[string]any{
