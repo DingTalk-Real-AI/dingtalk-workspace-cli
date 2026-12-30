@@ -6,6 +6,39 @@ The format is inspired by [Keep a Changelog](https://keepachangelog.com/) and th
 
 ## [Unreleased]
 
+## [1.0.75-beta.2] - 2026-12-30
+
+### Added
+
+- **EC personal context, diagnostics, wiki history, and partner queries** — Added personal context commands (`ec dq`, including colleague and partner queries), per-pipeline learning availability (`ec item availability`), managed raw file version and atomic replace commands (`ec file version`, `ec file replace`, `ec file replace-status`), chunk diagnostics (`ec chunks`), standard FAQ and enterprise term management (`ec faq`, `ec term`), and wiki build-change and revision history commands (`ec wiki`), while unifying retrieval and evidence readback on `ec search`, `ec tree`, and `ec read` with improved upload preflight and fixed runner endpoint routing.
+
+- **AI table forms, diagnostics, and pagination hardening** — Completed AI table form fill, keyed submit, submission listing/result inspection, and original-key recovery; added PSQL error diagnostics with available table and column hints; validated virtual group IDs and team role codes in advanced permissions; fixed sub-record partial write hints, plan continuation, copy preflight, and empty-cursor pagination handling.
+
+- **Calendar event card sharing and Drive directory ergonomics** — Added `dws calendar event share` for sending event cards to conversations, fixed inclusive date-only `--end` bounds and `+book` empty-user resolution, added `--days`/`--in-days` calendar-day queries on `calendar +agenda`, and added `--node`/`--parent` folder aliases, `root` directory alias, `--output-dir` downloads, and bounded paging for Drive shortcuts.
+
+- **DING receipt confirmation** — Added `dws ding message confirm` and `dws ding +confirm` to confirm receipt of a DING by `openDingId` with strict business-status validation and `--dry-run` preview support.
+
+- **Document embedded sheets and nested block listing** — Added embedded sheet block detection and `dws doc sheet read`, added `--parent-id` support on `doc block list` for nested nodes, fixed table inline-code HTML entity readback verification, and improved cross-organization permission error classification on `doc +export`.
+
+### Changed
+
+- `dws dingtalk-tag` 及其内置 `dingtalk-tag` multi Skill 接入 DWS 2.0 产品级灰度清单（`internal/app/gray-products.json` 与 `internal/app/context_skill/dingtalk-tag/`），未命中灰度资格的账号默认隐藏命令、Schema 与 Skill，命中后按账号资格自动开放与同步，并支持默认 Profile 及显式 `--profile` 在冷启动或缓存过期时自动回查刷新对应账号的灰度资格（`--help`/`--mock`/`--dry-run` 保持离线）。
+
+- **Attendance and Minutes filtering** — Accepted ISO8601 date-times in `attendance +check-result`, added single-user `--user` support for `+check-record` and `+list-approve` (defaulting to self over the last 30 days), fixed minutes transcript tail-page pagination detection, and added `--days` and creation time range filters on minutes list and search shortcuts.
+
+### Fixed
+
+- **Calendar zero-length reminders and invalid event rows** (#1815) — 日历汇总脚本 `calendar_today_agenda.py` 现保留 `start == end` 的生日、周年等零时长提醒（按半开窗口 `[start, end)` 过滤，支持日历本字段别名与冲突校验）；`dws calendar +conflicts` 与 `dws calendar +free-slots` 跳过零时长及倒序日程，避免 0 分钟伪冲突和空闲时段误切分；`list_calendar_events` 复用终态空占位归一化并通过 `result.invalidEventRows` 透传缺 `id` 异常行的原始行号，使严格汇总能准确标记 `complete=false` 并退出 1。
+
+- **Chat, Report, and Whiteboard reliability** — Fixed `chat +at-me --end` parsing, multi-page limit fetching, unified time parsing (`--start-time`/`--since`), and `@file` literal content guards in chat send commands; validated date/timestamp inputs in `report +outbox-list`; fixed whiteboard connector readback false positives after auto-anchor edge resolution.
+
+- **Event preflight and DevApp robot status handling** — Preserved host-supplied `--token` during AI table event preflight checks, and split `devapp` robot result handling between `SUCCESS` and `APPROVAL_REQUIRED` while reusing `versionId` and failing closed on unsafe Windows quoting.
+
+- **International PAT authorization and localization** — Routed international login regions to `.dingtalk.io` during PAT authorization and retry flows, localized interactive login/PAT prompts into English, and added a core CLI translation gate.
+
+- **To-do and OA shortcut queries** — Fixed numeric status filtering, `--done` flag protection, `--limit` alias support, and null final-page tolerance in to-do shortcuts; allowed omitting time windows, added flexible time/millisecond timestamp parsing, and supported `--start`/`--end` filters on OA approval lists.
+
+
 ## [1.0.75-beta.1] - 2026-12-29
 
 ### Added
