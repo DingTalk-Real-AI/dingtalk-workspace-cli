@@ -229,6 +229,109 @@ class OAFormProjectionTest(unittest.TestCase):
         self.assertEqual([], projected["optionalUnavailable"])
         self.assertTrue(projected["needsComponentReference"])
 
+    def test_required_calculation_blocks_even_with_supported_detail_amount(self):
+        items = [
+            {
+                "componentName": "TableField",
+                "props": {"label": "付款明细", "required": True},
+                "children": [
+                    {
+                        "componentName": "NumberField",
+                        "props": {"id": "amount", "label": "金额（元）", "required": True},
+                    }
+                ],
+            },
+            {
+                "componentName": "CalculateField",
+                "props": {
+                    "id": "total",
+                    "label": "付款总额",
+                    "required": True,
+                    "formula": [{"id": "amount"}],
+                },
+            },
+        ]
+        payload = {"success": True, "result": {"content": json.dumps({"items": items})}}
+
+        projected = PREFLIGHT.project_form_schema(payload)
+
+        self.assertEqual(3, projected["fieldCount"])
+        detail, total = projected["fields"]
+        self.assertEqual("number_string", detail["children"][0]["valueKind"])
+        self.assertEqual("total", total["id"])
+        self.assertTrue(total["required"])
+        self.assertEqual("computed", total["valueKind"])
+        self.assertNotIn("formula", total)
+        (blocker,) = projected["blockers"]
+        self.assertEqual("付款总额", blocker["name"])
+        self.assertEqual("CalculateField", blocker["componentName"])
+        self.assertEqual("client_only", blocker["support"])
+        self.assertIn("暂无法通过 CLI 发起", blocker["message"])
+        self.assertIn("钉钉客户端", blocker["message"])
+        self.assertEqual([], projected["optionalUnavailable"])
+        self.assertFalse(projected["needsComponentReference"])
+
+    def test_required_readonly_calculation_in_nested_components_blocks_once(self):
+        formula = {
+            "componentName": "CalculateField",
+            "props": {"label": "小计", "required": "true", "readOnly": True},
+        }
+        for container, child in (
+            ("TableField", formula),
+            ("TableField", {"children": [formula]}),
+            ("DDBizSuite", {"children": [formula]}),
+        ):
+            with self.subTest(container=container):
+                props = {"label": "明细"}
+                if container == "DDBizSuite":
+                    props["bizType"] = "attendance.supply"
+                item = {
+                    "componentName": container,
+                    "props": props,
+                    "children": [child],
+                }
+                payload = {"success": True, "result": {"content": {"items": [item]}}}
+                projected = PREFLIGHT.project_form_schema(payload)
+
+                (parent,) = projected["fields"]
+                self.assertEqual(["小计"], [f["name"] for f in parent["children"]])
+                self.assertEqual(["小计"], [b["name"] for b in projected["blockers"]])
+                self.assertEqual(2, projected["fieldCount"])
+
+    def test_optional_calculation_and_other_automatic_fields_stay_omitted(self):
+        items = [
+            {"componentName": "TextField", "props": {"label": "事由", "required": True}},
+            {"componentName": "CalculateField", "props": {"label": "总额", "required": False}},
+            {"componentName": "TextNote", "props": {"required": True}},
+            {"componentName": "SeqNumberField", "props": {"required": True}},
+            {"componentName": "TextField", "props": {"readOnly": True, "required": True}},
+            {"componentName": "CalculateField", "props": {"hidden": True, "required": True}},
+            {
+                "componentName": "TableField",
+                "props": {"label": "明细"},
+                "children": [
+                    {"componentName": "NumberField", "props": {"label": "数量"}},
+                    {"componentName": "CalculateField", "props": {"required": "false"}},
+                    {"componentName": "CalculateField", "props": {"label": "税额"}},
+                    {
+                        "componentName": "TextField",
+                        "props": {"hidden": True},
+                        "children": [{"componentName": "SignatureField", "props": {"required": True}}],
+                    },
+                ],
+            },
+        ]
+        projected = PREFLIGHT.project_form_schema(
+            {"success": True, "result": {"content": {"items": items}}}
+        )
+
+        self.assertEqual(["事由", "明细"], [f["name"] for f in projected["fields"]])
+        self.assertEqual(["数量"], [f["name"] for f in projected["fields"][1]["children"]])
+        self.assertEqual(3, projected["fieldCount"])
+        self.assertEqual([], projected["blockers"])
+        self.assertEqual([], projected["optionalUnavailable"])
+        self.assertFalse(projected["needsComponentReference"])
+
     def test_required_unlabelled_controls_fail_closed(self):
         payload = {
             "success": True,
@@ -263,18 +366,18 @@ class OAFormProjectionTest(unittest.TestCase):
         projected = PREFLIGHT.project_form_schema(payload)
 
         self.assertEqual(
-            ["TenantWidget", "signature-1", "text-1"],
+            ["TenantWidget", "signature-1", "text-1", "calculated-1"],
             [field["name"] for field in projected["fields"]],
         )
         self.assertEqual(
-            ["unknown", "client_only", "supported"],
+            ["unknown", "client_only", "supported", "client_only"],
             [field["support"] for field in projected["fields"]],
         )
         self.assertTrue(
             all(field["missingLabel"] for field in projected["fields"])
         )
         self.assertEqual(
-            ["TenantWidget", "signature-1", "text-1"],
+            ["TenantWidget", "signature-1", "text-1", "calculated-1"],
             [blocker["name"] for blocker in projected["blockers"]],
         )
         self.assertTrue(
