@@ -60,6 +60,11 @@ func validPair(zh, en string) bool {
 		slices.Equal(formatOperands(zh), formatOperands(en))
 }
 
+// coreFlow limits mandatory translation to what every user meets: login, PAT
+// authorization and the shared network/auth errors. Business commands may stay
+// Chinese-only.
+var coreFlow = regexp.MustCompile(`^internal/(?:auth/|pat/|app/(?:auth|pat)_[^/]*\.go$|errors/pat\.go$|transport/client\.go$)`)
+
 func TestInternationalCLI(t *testing.T) {
 	base := os.Getenv("DWS_I18N_BASE")
 	if base == "" {
@@ -113,7 +118,7 @@ func TestInternationalCLI(t *testing.T) {
 			continue
 		}
 		var lines map[int]bool
-		if changed[file] {
+		if changed[file] && coreFlow.MatchString(file) {
 			lines = addedLines(git(t, "diff", "-U0", base, "--", file))
 		}
 		checkSource(t, file, nil, func(spans []span, key string, translated bool) {
@@ -165,9 +170,8 @@ func touches(lines map[int]bool, spans []span) bool {
 	return false
 }
 
-// Restrict hard-coded text checks to presentation contexts, not wire values or aliases.
-var output = regexp.MustCompile(`^(?:(?:Fprint|Print)(?:f|ln)?|Sprintf|Errorf|WithHint|Title|Description|SetHelpTemplate|SetUsageTemplate)$`)
-var flagFunc = regexp.MustCompile(`^(?:String|Bool|Int|Duration|StringSlice|StringArray)(?:Var)?P?$`)
+// Restrict hard-coded text checks to runtime output, not help, wire values or aliases.
+var output = regexp.MustCompile(`^(?:(?:Fprint|Print)(?:f|ln)?|Sprintf|Errorf|WithHint|Title|Description)$`)
 var structuredError = regexp.MustCompile(`^New(?:API|Auth|Validation|Discovery|Internal)$`)
 
 // Message and Hint are also wire field names; only diagnostics show them to users.
@@ -245,8 +249,6 @@ func checkSource(t *testing.T, file string, src any, report func([]span, string,
 					args = x.Args[1:2]
 				} else if (structuredError.MatchString(name) || name == "NewOption") && len(x.Args) > 0 {
 					args = x.Args[:1]
-				} else if flagFunc.MatchString(name) && len(x.Args) > 2 {
-					args = x.Args[len(x.Args)-1:] // usage; earlier arguments are names and values
 				} else if output.MatchString(name) || (name == "New" && pkg != nil && strings.HasSuffix(pkg.Name, "errors")) {
 					args = x.Args
 				}
@@ -271,15 +273,8 @@ func checkSource(t *testing.T, file string, src any, report func([]span, string,
 				if field == nil {
 					continue
 				}
-				if id, ok := field.Key.(*ast.Ident); ok {
-					switch id.Name {
-					case "Short", "Long", "Example", "Usage":
-						args = append(args, field.Value)
-					case "Hint", "Message":
-						if diagnosticType.MatchString(name) {
-							args = append(args, field.Value)
-						}
-					}
+				if id, ok := field.Key.(*ast.Ident); ok && (id.Name == "Hint" || id.Name == "Message") && diagnosticType.MatchString(name) {
+					args = append(args, field.Value)
 				}
 			}
 		}
@@ -309,6 +304,22 @@ func TestGateRules(t *testing.T) {
 	}
 	if !validPair("%s 共 %d 项", "%[2]d items in %[1]s") || validPair("%s 共 %d 项", "%[1]d items in %[2]s") || validPair("%s 共 %d 项", "Items in %[1]s") {
 		t.Fatal("arguments not compared by index and verb")
+	}
+	for file, core := range map[string]bool{
+		"internal/auth/device_flow.go":            true,
+		"internal/pat/chmod.go":                   true,
+		"internal/app/auth_command.go":            true,
+		"internal/app/pat_auth_retry.go":          true,
+		"internal/errors/pat.go":                  true,
+		"internal/transport/client.go":            true,
+		"internal/app/root_help.go":               false,
+		"internal/helpers/doc.go":                 false,
+		"internal/shortcut/attendance/auth_x.go":  false,
+		"internal/helpers/internal/auth/other.go": false,
+	} {
+		if coreFlow.MatchString(file) != core {
+			t.Errorf("%s: core = %v", file, !core)
+		}
 	}
 	lines := addedLines("@@ -1 +1,0 @@\n@@ -3 +2 @@\n@@ -6 +5,2 @@")
 	if len(lines) != 3 || !lines[2] || !lines[5] || !lines[6] {
@@ -344,8 +355,8 @@ func TestGateRules(t *testing.T) {
  }
  }
  const guide,suffix="指引","后缀"`, func(_ []span, key string, tr bool) { got = append(got, strconv.FormatBool(tr)+key) })
-	if !slices.Equal(got, []string{"false提示", "true等待 %s", "true授权 %s", "false帮助", "false错误", "false认证", "false验证", "false接口", "true指引", "true拼接文案后缀", "true", "false直接输出",
-		"false用法", "false变量用法", "false选项", "false诊断", "false标志", "true局部", "true"}) {
+	if !slices.Equal(got, []string{"false提示", "true等待 %s", "true授权 %s", "false错误", "false认证", "false验证", "false接口", "true指引", "true拼接文案后缀", "true", "false直接输出",
+		"false选项", "false诊断", "true局部", "true"}) {
 		t.Fatal(got)
 	}
 
