@@ -1,5 +1,8 @@
 {
   "products": {
+    "dingtalk-tag": {
+      "skill": "context_skill/dingtalk-tag"
+    },
     "ec": {
       "skill": "context_skill/dingtalk-ec"
     },

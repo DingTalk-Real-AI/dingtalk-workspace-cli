@@ -380,6 +380,10 @@ func runSkillSetup(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
+	if adoptErr := adoptLegacyPublicGraySkillsBeforeStateOverwrite(cmd.Context()); adoptErr != nil {
+		return fmt.Errorf("接管旧版灰度 Skill 记录失败: %w", adoptErr)
+	}
+
 	var installed, skipped int
 	if len(migrateEventMiscTargets) > 0 {
 		installed, skipped, err = installMultiSkillsWithEventMigration(

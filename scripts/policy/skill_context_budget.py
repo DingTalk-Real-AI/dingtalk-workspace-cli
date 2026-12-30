@@ -17,7 +17,6 @@ ROOT_MAX_BYTES = {
     "minutes": 18302,
     "misc": 26534,
     "shared": 7035,
-    "tag": 8033,
     "todo": 12201,
     "wiki": 14130,
 }

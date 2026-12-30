@@ -115,45 +115,63 @@ if run_command_help "$unknown_command" >/dev/null 2>&1; then
   exit 1
 fi
 
+gray_products="$(jq -r '.products | keys[]' "$ROOT/internal/app/gray-products.json")"
+is_gray_product() {
+  for gray_product in $gray_products; do
+    if [ "$1" = "$gray_product" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 count=0
 for command in $current_commands; do
-  if [ "$command" != ec ] && [ "$command" != service-window ]; then
+  if ! is_gray_product "$command"; then
     run_command_help "$command"
     count=$((count + 1))
   fi
 done
 
-# EC stays in the declaration tree. Help is filtered separately from dispatch.
-if printf '%s\n' "$root_help" | grep -Eq '^[[:space:]]+ec[[:space:]]' ||
-	run_command_help ec >/dev/null 2>&1; then
-	printf '%s\n' 'error: dws help must hide EC without an EC gray grant' >&2
-	exit 1
-fi
-denied_status=0
-denied="$(HOME="$SNAPSHOT_HOME" DWS_KEYCHAIN_DIR="$DWS_CONFIG_DIR/keychain" DO_NOT_TRACK=1 DWS_AUDIT=0 \
-  "$BIN" ec ls --mock --format json)" || denied_status=$?
-if [ "$denied_status" -ne 3 ] || ! printf '%s\n' "$denied" | jq -e '.error.type == "validation" and .error.subtype == "gray_not_enabled" and .error.execution_started == false' >/dev/null; then
-  printf '%s\n' 'error: offline EC execution must fail closed without an EC gray grant' >&2
-  exit 1
-fi
-# service-window is a gray product as well and needs its own grant.
-if printf '%s\n' "$root_help" | grep -Eq '^[[:space:]]+service-window[[:space:]]' ||
-	run_command_help service-window >/dev/null 2>&1; then
-	printf '%s\n' 'error: dws help must hide service-window without a service-window gray grant' >&2
-	exit 1
-fi
-denied_status=0
-denied="$(HOME="$SNAPSHOT_HOME" DWS_KEYCHAIN_DIR="$DWS_CONFIG_DIR/keychain" DO_NOT_TRACK=1 DWS_AUDIT=0 \
-  "$BIN" service-window my accounts --mock --format json)" || denied_status=$?
-if [ "$denied_status" -ne 3 ] || ! printf '%s\n' "$denied" | jq -e '.error.type == "validation" and .error.subtype == "gray_not_enabled" and .error.execution_started == false' >/dev/null; then
-  printf '%s\n' 'error: offline service-window execution must fail closed without a service-window gray grant' >&2
-  exit 1
-fi
-DWS_CONFIG_DIR="$SNAPSHOT_HOME/ec-fixture"
+# Gray products stay in the declaration tree. Help is filtered separately from dispatch.
+gray_count=0
+for gray_product in $gray_products; do
+  if printf '%s\n' "$root_help" | grep -Eq "^[[:space:]]+${gray_product}[[:space:]]" ||
+    run_command_help "$gray_product" >/dev/null 2>&1; then
+    printf 'error: dws help must hide %s without a gray grant\n' "$gray_product" >&2
+    exit 1
+  fi
+  denied_status=0
+  case "$gray_product" in
+    ec)
+      denied="$(HOME="$SNAPSHOT_HOME" DWS_KEYCHAIN_DIR="$DWS_CONFIG_DIR/keychain" DO_NOT_TRACK=1 DWS_AUDIT=0 \
+        "$BIN" ec ls --mock --format json)" || denied_status=$?
+      ;;
+    service-window)
+      denied="$(HOME="$SNAPSHOT_HOME" DWS_KEYCHAIN_DIR="$DWS_CONFIG_DIR/keychain" DO_NOT_TRACK=1 DWS_AUDIT=0 \
+        "$BIN" service-window my accounts --mock --format json)" || denied_status=$?
+      ;;
+    dingtalk-tag)
+      denied="$(HOME="$SNAPSHOT_HOME" DWS_KEYCHAIN_DIR="$DWS_CONFIG_DIR/keychain" DO_NOT_TRACK=1 DWS_AUDIT=0 \
+        "$BIN" dingtalk-tag connect list --mock --format json)" || denied_status=$?
+      ;;
+    *)
+      printf 'error: missing offline mock smoke invocation for gray product %s\n' "$gray_product" >&2
+      exit 1
+      ;;
+  esac
+  if [ "$denied_status" -ne 3 ] || ! printf '%s\n' "$denied" | jq -e '.error.type == "validation" and .error.subtype == "gray_not_enabled" and .error.execution_started == false' >/dev/null; then
+    printf 'error: offline %s execution must fail closed without a gray grant\n' "$gray_product" >&2
+    exit 1
+  fi
+  gray_count=$((gray_count + 1))
+done
+DWS_CONFIG_DIR="$SNAPSHOT_HOME/gray-fixture"
 mkdir "$DWS_CONFIG_DIR"
 DWS_EC_GRAY_TEST_CONFIG_DIR="$DWS_CONFIG_DIR" go test -count=1 ./internal/app -run '^TestContextWriteGrayPolicyFixture$'
 root_help="$(capture_help)"
-run_command_help ec
-run_command_help service-window
+for gray_product in $gray_products; do
+  run_command_help "$gray_product"
+done
 
-printf 'CLI smoke check: ok (root + %s public top-level commands + EC/service-window gray grants)\n' "$count"
+printf 'CLI smoke check: ok (root + %s public top-level commands + %s gray products)\n' "$count" "$gray_count"

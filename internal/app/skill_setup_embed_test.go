@@ -38,8 +38,6 @@ func TestMaterializeEmbeddedSkillSourceMulti(t *testing.T) {
 		filepath.Join("dingtalk-event", "SKILL.md"),
 		filepath.Join("dingtalk-event", "references", "event-oa.md"),
 		filepath.Join("dingtalk-shared", "SKILL.md"),
-		filepath.Join("dingtalk-tag", "SKILL.md"),
-		filepath.Join("dingtalk-tag", "references", "manage-and-connect.md"),
 		filepath.Join("dingtalk-misc", "SKILL.md"),
 		filepath.Join("dingtalk-misc", "references", "pat.md"),
 		filepath.Join("dingtalk-misc", "references", "contract.md"),
@@ -49,6 +47,11 @@ func TestMaterializeEmbeddedSkillSourceMulti(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, rel)); err != nil {
 			t.Errorf("expected embedded multi skill to contain %s: %v", rel, err)
 		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "dingtalk-tag")); err == nil {
+		t.Fatal("dingtalk-tag is enrolled in product gray; it must not ship in the public embedded multi skill bundle")
+	} else if !os.IsNotExist(err) {
+		t.Fatalf("stat embedded public dingtalk-tag skill: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "dingtalk-contract")); err == nil {
 		t.Fatal("smart contract is a misc product; it must not ship as a standalone multi skill")

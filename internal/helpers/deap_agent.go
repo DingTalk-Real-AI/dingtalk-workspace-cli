@@ -91,9 +91,12 @@ func (deapHandler) Command(executor.Runner) *cobra.Command {
 	contract.RegisterProductDecl(contract.ProductDecl{
 		ID: dingtalkTagProductID,
 		HelpReferences: contract.HelpReferences{
-			RelatedSkills: []string{"dingtalk-tag"},
+			// The product Skill ships through gray-products.json. RelatedSkills
+			// points to the public multi bundle.
+			RelatedSkills: []string{"dingtalk-shared", "dingtalk-chat"},
 			Documentation: []contract.HelpDocumentation{
-				contract.SkillDocumentation("DingTalk Tag 数字员工指南", "dingtalk-tag", "references/dingtalk-tag-index.md"),
+				contract.SkillDocumentation("DWS Schema 使用指南", "dingtalk-shared", "references/schema-usage.md"),
+				contract.SkillDocumentation("回复占位与 A2UI 卡片指南", "dingtalk-chat", "references/card/a2ui.md"),
 			},
 		},
 		Selection: contract.ProductSelectionDecl{

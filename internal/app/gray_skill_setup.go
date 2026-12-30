@@ -374,11 +374,15 @@ func retireInstalledGraySkills(scope string, state *installedGraySkills, keep ma
 	return nil
 }
 
+const legacyPublicGraySkillGeneration = "legacy-public"
+
 // Hold the publication lock until a persistent account switch or logout has
 // committed so in-flight business commands cannot republish the old view.
 func beginInstalledGraySkillIdentityChange(ctx context.Context) (func(), error) {
-	home, scope, _ := installedGraySkillScope()
-	if scope == "" || !hasInstalledGraySkillWork(home, scope, false) {
+	home, scope, shared := installedGraySkillScope()
+	catalog := legacyPublicGraySkillCatalog()
+	hasLegacyPublic := shared && hasLegacyPublicGraySkillCandidate(home, catalog)
+	if scope == "" || (!hasInstalledGraySkillWork(home, scope, false) && !hasLegacyPublic) {
 		return func() {}, nil
 	}
 	unlock, err := lockInstalledGraySkills(ctx, scope)
@@ -389,6 +393,9 @@ func beginInstalledGraySkillIdentityChange(ctx context.Context) (func(), error) 
 	if err == nil {
 		err = migratePreviewGraySkills(home, scope, &state, os.Stderr)
 	}
+	if err == nil && hasLegacyPublic {
+		err = adoptCurrentLegacyPublicGraySkills(home, scope, &state, catalog)
+	}
 	if err == nil {
 		err = retireInstalledGraySkills(scope, &state, nil)
 	}
@@ -397,6 +404,36 @@ func beginInstalledGraySkillIdentityChange(ctx context.Context) (func(), error) 
 		return nil, err
 	}
 	return unlock, nil
+}
+
+func adoptCurrentLegacyPublicGraySkills(home, scope string, state *installedGraySkills, catalog []graySkill) error {
+	targets, err := loadGraySkillTargets(home)
+	if err != nil {
+		return err
+	}
+	adoptTargets := mergeLegacyPublicSkillTargets(home, targets, catalog)
+	return adoptLegacyPublicGraySkills(home, scope, state, adoptTargets, catalog)
+}
+
+// adoptLegacyPublicGraySkillsBeforeStateOverwrite persists verified legacy
+// public Skill copies and adapter links into gray/skill-installation/state.json
+// before skill setup replaces skills-state.json and drops their provenance.
+func adoptLegacyPublicGraySkillsBeforeStateOverwrite(ctx context.Context) error {
+	home, scope, shared := installedGraySkillScope()
+	catalog := legacyPublicGraySkillCatalog()
+	if scope == "" || !shared || !hasLegacyPublicGraySkillCandidate(home, catalog) {
+		return nil
+	}
+	unlock, err := lockInstalledGraySkills(ctx, scope)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	state, err := readInstalledGraySkills(scope)
+	if err != nil {
+		return err
+	}
+	return adoptCurrentLegacyPublicGraySkills(home, scope, &state, catalog)
 }
 
 func syncInstalledGraySkills(cmd *cobra.Command, access cli.GrayAccess) error {
@@ -428,13 +465,27 @@ func syncInstalledGraySkills(cmd *cobra.Command, access cli.GrayAccess) error {
 	if shared && len(declarations.skills) > 0 {
 		targets, targetsErr = loadGraySkillTargets(home)
 	}
+	if shared && len(targets) > 0 && len(declarations.skills) > 0 {
+		adoptTargets := mergeLegacyPublicSkillTargets(home, targets, declarations.skills)
+		if err := adoptLegacyPublicGraySkills(home, scope, &state, adoptTargets, declarations.skills); err != nil {
+			return errors.Join(targetsErr, err)
+		}
+	}
 	if !declarations.cachedProducts && len(targets) == 0 {
-		return errors.Join(targetsErr, retireInstalledGraySkills(scope, &state, nil))
+		return errors.Join(
+			targetsErr,
+			adoptFallbackLegacyPublicGraySkills(home, scope, &state, shared, targets, declarations.skills),
+			retireInstalledGraySkills(scope, &state, nil),
+		)
 	}
 	cache := localGrayCache(configDir, "", "")
 	owner := filepath.Base(cache)
 	if cache == "" {
-		return errors.Join(targetsErr, retireInstalledGraySkills(scope, &state, nil))
+		return errors.Join(
+			targetsErr,
+			adoptFallbackLegacyPublicGraySkills(home, scope, &state, shared, targets, declarations.skills),
+			retireInstalledGraySkills(scope, &state, nil),
+		)
 	}
 	if state.Owner != owner {
 		if err := retireInstalledGraySkills(scope, &state, nil); err != nil {
@@ -450,7 +501,7 @@ func syncInstalledGraySkills(cmd *cobra.Command, access cli.GrayAccess) error {
 	var refreshReceiptErr error
 	// Commands already waiting during a failed refresh use the base Skills.
 	// A later command can retry immediately because no grants were cached.
-	if !fresh && startedAt > state.RefreshFailedAt {
+	if !fresh && access != nil && startedAt > state.RefreshFailedAt {
 		_, _ = access(cmd, cli.GrayDiscover)
 		grants, fresh = readGrayCache(cache)
 		if !fresh {
@@ -459,9 +510,341 @@ func syncInstalledGraySkills(cmd *cobra.Command, access cli.GrayAccess) error {
 		}
 	}
 	if len(targets) == 0 || localGrayCache(configDir, "", "") != cache {
-		return errors.Join(targetsErr, refreshReceiptErr, retireInstalledGraySkills(scope, &state, nil))
+		return errors.Join(
+			targetsErr,
+			refreshReceiptErr,
+			adoptFallbackLegacyPublicGraySkills(home, scope, &state, shared, targets, ungrantedProductGraySkills(declarations.skills, grants)),
+			retireInstalledGraySkills(scope, &state, nil),
+		)
 	}
 	return errors.Join(refreshReceiptErr, publishInstalledGraySkills(scope, &state, targets, declarations.skills, grants))
+}
+
+func adoptFallbackLegacyPublicGraySkills(home, scope string, state *installedGraySkills, shared bool, targets []skillstate.MultiTarget, catalog []graySkill) error {
+	if !shared || len(targets) > 0 || len(catalog) == 0 {
+		return nil
+	}
+	return adoptLegacyPublicGraySkills(home, scope, state, observeLegacyPublicSkillTargets(home, catalog), catalog)
+}
+
+func legacyPublicGraySkillCatalog() []graySkill {
+	var catalog []graySkill
+	seen := make(map[string]struct{})
+	add := func(s graySkill) {
+		if s.Command != "" || !filepath.IsLocal(s.Name) || filepath.Base(s.Name) != s.Name {
+			return
+		}
+		key := skillSetupPathKey(s.Name)
+		if _, dup := seen[key]; dup {
+			return
+		}
+		seen[key] = struct{}{}
+		catalog = append(catalog, s)
+	}
+	if products, err := packagedGrayProducts(); err == nil {
+		for _, product := range products {
+			if product.skill != nil {
+				add(*product.skill)
+			}
+		}
+	}
+	for _, s := range graySkillCatalog {
+		add(s)
+	}
+	return catalog
+}
+
+func ungrantedProductGraySkills(catalog []graySkill, grants cli.GrayGrants) []graySkill {
+	var out []graySkill
+	for _, s := range catalog {
+		if s.Command != "" || slices.Contains(grants.Products, s.Product) {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func managedPublicSkillProvenance(home string) (map[string]skillprovenance.Record, error) {
+	installed, ok, err := skillSetupReadState(home)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return managedPublicSkillProvenanceFromState(installed), nil
+}
+
+func legacyPublicSkillSearchHomes(home string, installed *skillstate.State) []string {
+	homes := detectExistingAgentHomes(home)
+	if installed == nil || len(installed.MultiTargets) == 0 {
+		return homes
+	}
+	seen := make(map[string]struct{}, len(homes))
+	for _, base := range homes {
+		seen[skillSetupPathKey(base)] = struct{}{}
+	}
+	canonical := filepath.Join(home, ".agents", "skills")
+	resolvedCanonical := resolveSkillSetupPath(canonical)
+	for _, target := range installed.MultiTargets {
+		if !filepath.IsAbs(target.Path) || !filepath.IsAbs(target.Canonical) {
+			continue
+		}
+		if !sameSkillSetupPath(canonical, target.Canonical) &&
+			!sameSkillSetupPath(resolvedCanonical, resolveSkillSetupPath(target.Canonical)) {
+			continue
+		}
+		key := skillSetupPathKey(target.Path)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		homes = append(homes, target.Path)
+	}
+	return homes
+}
+
+// resolveSkillSetupPath resolves symlinks through the deepest existing
+// ancestor so path comparisons remain stable after leaf directories are deleted.
+func resolveSkillSetupPath(path string) string {
+	cleaned := filepath.Clean(path)
+	if resolved, err := skillSetupEvalSymlinks(cleaned); err == nil {
+		return resolved
+	}
+	var tail []string
+	cur := cleaned
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return cleaned
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if resolved, err := skillSetupEvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return filepath.Clean(resolved)
+		}
+	}
+}
+
+func managedPublicSkillProvenanceFromState(installed *skillstate.State) map[string]skillprovenance.Record {
+	if installed == nil || len(installed.ManagedSkills) == 0 {
+		return nil
+	}
+	records := make(map[string]skillprovenance.Record, len(installed.ManagedSkills))
+	for _, rec := range installed.ManagedSkills {
+		if rec.Name == "" || rec.Digest == "" || rec.DigestScope != skillprovenance.DigestScope {
+			continue
+		}
+		records[rec.Name] = rec
+	}
+	return records
+}
+
+func hasLegacyPublicGraySkillCandidate(home string, catalog []graySkill) bool {
+	installed, ok, err := skillSetupReadState(home)
+	if err != nil || !ok {
+		return false
+	}
+	records := managedPublicSkillProvenanceFromState(installed)
+	if len(records) == 0 {
+		return false
+	}
+	homes := legacyPublicSkillSearchHomes(home, installed)
+	for _, s := range catalog {
+		if s.Command != "" || !filepath.IsLocal(s.Name) || filepath.Base(s.Name) != s.Name {
+			continue
+		}
+		if _, ok := records[s.Name]; !ok {
+			continue
+		}
+		for _, base := range homes {
+			if _, err := skillSetupLstat(filepath.Join(base, s.Name)); err == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func mergeLegacyPublicSkillTargets(home string, targets []skillstate.MultiTarget, catalog []graySkill) []skillstate.MultiTarget {
+	merged := skillstate.MergeMultiTargets(targets, observeLegacyPublicSkillTargets(home, catalog))
+	slices.SortStableFunc(merged, func(a, b skillstate.MultiTarget) int { return strings.Compare(a.Method, b.Method) })
+	return merged
+}
+
+func observeLegacyPublicSkillTargets(home string, catalog []graySkill) []skillstate.MultiTarget {
+	canonical := filepath.Join(home, ".agents", "skills")
+	var targets []skillstate.MultiTarget
+	installed, _, _ := skillSetupReadState(home)
+	homes := legacyPublicSkillSearchHomes(home, installed)
+	for _, s := range catalog {
+		if s.Command != "" || !filepath.IsLocal(s.Name) || filepath.Base(s.Name) != s.Name {
+			continue
+		}
+		for _, base := range homes {
+			if target, ok := skillstate.ObserveMultiTarget(base, canonical, s.Name); ok {
+				targets = skillstate.MergeMultiTargets(targets, []skillstate.MultiTarget{target})
+				continue
+			}
+			if target, ok := observeLegacyPublicSkillCopy(base, canonical, s.Name); ok {
+				targets = skillstate.MergeMultiTargets(targets, []skillstate.MultiTarget{target})
+				continue
+			}
+			if target, ok := observeDanglingLegacyPublicSkillLink(base, canonical, s.Name); ok {
+				targets = skillstate.MergeMultiTargets(targets, []skillstate.MultiTarget{target})
+			}
+		}
+	}
+	slices.SortStableFunc(targets, func(a, b skillstate.MultiTarget) int { return strings.Compare(a.Method, b.Method) })
+	return targets
+}
+
+func observeLegacyPublicSkillCopy(base, canonical, skillName string) (skillstate.MultiTarget, bool) {
+	dest := filepath.Join(base, skillName)
+	info, err := skillSetupLstat(dest)
+	if err != nil || info.Mode().Type() != os.ModeDir {
+		return skillstate.MultiTarget{}, false
+	}
+	skillDoc, err := os.Stat(filepath.Join(dest, "SKILL.md"))
+	if err != nil || !skillDoc.Mode().IsRegular() {
+		return skillstate.MultiTarget{}, false
+	}
+	root, err := skillSetupEvalSymlinks(base)
+	if err != nil {
+		return skillstate.MultiTarget{}, false
+	}
+	return skillstate.MultiTarget{
+		Path:      root,
+		Method:    skillstate.SkillCopy,
+		Canonical: resolveSkillSetupPath(canonical),
+	}, true
+}
+
+func observeDanglingLegacyPublicSkillLink(base, canonical, skillName string) (skillstate.MultiTarget, bool) {
+	canonicalDest := filepath.Join(canonical, skillName)
+	if !isVerifiedLegacyPublicSkillLink(filepath.Join(base, skillName), base, canonicalDest) {
+		return skillstate.MultiTarget{}, false
+	}
+	root, err := skillSetupEvalSymlinks(base)
+	if err != nil {
+		return skillstate.MultiTarget{}, false
+	}
+	return skillstate.MultiTarget{
+		Path:      root,
+		Method:    skillstate.SkillLink,
+		Canonical: resolveSkillSetupPath(canonical),
+	}, true
+}
+
+// adoptLegacyPublicGraySkills migrates DWS-managed public copies of a product
+// Skill that moved into gray management into the gray installation receipt.
+// Only paths proven by skills-state.json provenance (or adapter links pointing
+// strictly to a verified canonical copy) are adopted; user-owned or modified
+// same-name Skills are preserved untouched.
+func adoptLegacyPublicGraySkills(home, scope string, state *installedGraySkills, targets []skillstate.MultiTarget, catalog []graySkill) error {
+	if len(targets) == 0 || len(catalog) == 0 {
+		return nil
+	}
+	records, err := managedPublicSkillProvenance(home)
+	if err != nil || len(records) == 0 {
+		return err
+	}
+	var adopted []installedGraySkill
+	for _, s := range catalog {
+		if s.Command != "" || !filepath.IsLocal(s.Name) || filepath.Base(s.Name) != s.Name {
+			continue
+		}
+		expected, ok := records[s.Name]
+		if !ok {
+			continue
+		}
+		canonicalVerified := make(map[string]bool)
+		// Targets are sorted with copy before link so canonical verification
+		// finishes before adapter links are inspected, and adopted entries keep
+		// copy-before-link order for reverse-order retirement.
+		for _, target := range targets {
+			dest := filepath.Join(target.Path, s.Name)
+			canonicalKey := skillSetupPathKey(target.Canonical)
+			if _, tracked := findInstalledGraySkill(state, dest); tracked {
+				if target.Method == skillstate.SkillCopy && sameSkillSetupPath(target.Path, target.Canonical) {
+					canonicalVerified[canonicalKey] = true
+				}
+				continue
+			}
+			switch target.Method {
+			case skillstate.SkillCopy:
+				if !isVerifiedLegacyPublicSkillCopy(dest, s.Name, expected) {
+					continue
+				}
+				receipt, err := readGraySkillReceipt(dest)
+				if err != nil {
+					return err
+				}
+				adopted = append(adopted, installedGraySkill{
+					Path:       dest,
+					Generation: legacyPublicGraySkillGeneration,
+					Receipt:    receipt,
+				})
+				if sameSkillSetupPath(target.Path, target.Canonical) {
+					canonicalVerified[canonicalKey] = true
+				}
+			case skillstate.SkillLink:
+				canonicalPath := filepath.Join(target.Canonical, s.Name)
+				if !canonicalVerified[canonicalKey] {
+					if _, err := skillSetupLstat(canonicalPath); !errors.Is(err, fs.ErrNotExist) {
+						continue
+					}
+				}
+				if !isVerifiedLegacyPublicSkillLink(dest, target.Path, canonicalPath) {
+					continue
+				}
+				receipt, err := readGraySkillReceipt(dest)
+				if err != nil {
+					return err
+				}
+				adopted = append(adopted, installedGraySkill{
+					Path:       dest,
+					Generation: legacyPublicGraySkillGeneration,
+					Receipt:    receipt,
+				})
+			}
+		}
+	}
+	if len(adopted) == 0 {
+		return nil
+	}
+	prevLen := len(state.Skills)
+	state.Skills = append(state.Skills, adopted...)
+	if err := saveInstalledGraySkills(scope, state); err != nil {
+		state.Skills = state.Skills[:prevLen]
+		return err
+	}
+	return nil
+}
+
+func isVerifiedLegacyPublicSkillCopy(dest, skillName string, expected skillprovenance.Record) bool {
+	info, err := skillSetupLstat(dest)
+	if err != nil || info.Mode().Type() != os.ModeDir {
+		return false
+	}
+	actual, err := skillprovenance.Build(skillName, dest, expected.Version, expected.Source)
+	return err == nil && actual.Digest == expected.Digest && actual.DigestScope == expected.DigestScope
+}
+
+func isVerifiedLegacyPublicSkillLink(dest, base, canonicalDest string) bool {
+	info, err := skillSetupLstat(dest)
+	if err != nil || info.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0 {
+		return false
+	}
+	link, err := skillSetupReadlink(dest)
+	if err != nil {
+		return false
+	}
+	if !filepath.IsAbs(link) {
+		link = filepath.Join(base, link)
+	}
+	return skillstate.SameMultiTargetPath(resolveSkillSetupPath(link), resolveSkillSetupPath(canonicalDest))
 }
 
 func loadGraySkillTargets(home string) ([]skillstate.MultiTarget, error) {

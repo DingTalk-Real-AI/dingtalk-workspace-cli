@@ -1212,8 +1212,19 @@ func newRootWithGrayAccess(rootCtx context.Context, engine *pipeline.Engine, loa
 			if err := configureNetworkInvocation(cmd, flags, networkOverrides); err != nil {
 				return err
 			}
-			if err := cli.CheckGrayExecution(cmd, grayAccess); err != nil {
-				return err
+			_, hasGrayProcessArgs := rootCtx.Value(grayProcessArgsKey{}).([]string)
+			grayErr := cli.CheckGrayExecution(cmd, grayAccess)
+			if hasGrayProcessArgs && !presentationOnly && !declarationOnly && hasCachedGrayProduct(cmd) && (!cmd.HasSubCommands() || cli.HasRuntimeContractFinal(cmd)) && !flags.Mock && !flags.DryRun {
+				hasExplicitToken := flags.Token != "" || cmd.Flags().Changed("token")
+				if !hasExplicitToken {
+					if blankToken, _ := cmd.Root().Context().Value(grayStartupBlankTokenKey{}).(bool); blankToken {
+						hasExplicitToken = true
+					}
+				}
+				syncStartupDefaultGraySkills(cmd.Root(), hasExplicitToken, flags.Profile != "" || cmd.Flags().Changed("profile"), strings.TrimSpace(flags.Profile))
+			}
+			if grayErr != nil {
+				return grayErr
 			}
 			if processStartup && !presentationOnly && !declarationOnly {
 				syncBusinessGraySkills(cmd, flags, grayAccess)
