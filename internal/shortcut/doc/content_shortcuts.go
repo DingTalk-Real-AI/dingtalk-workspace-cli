@@ -2204,9 +2204,9 @@ func executeExport(rt *shortcut.RuntimeContext) error {
 		plan["steps"] = []string{"submit_export_job", "query_export_job", "safe_atomic_download"}
 		return rt.Output(docEnvelope("doc.export", plan))
 	}
-	submit, err := rt.CallMCPWriteData(productDoc, "submit_export_job", map[string]any{"nodeId": rt.Str("node"), "exportFormat": rt.Str("export-format")})
+	submit, err := submitExportJob(rt, "doc.export")
 	if err != nil {
-		return docUnknownWriteError("doc.export", "submit_export_job", rt.Str("node"), err)
+		return err
 	}
 	jobID := nestedString(submit, "jobId", "jobID")
 	if jobID == "" {

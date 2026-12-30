@@ -671,12 +671,9 @@ var ExportSubmit = shortcut.Shortcut{
 	},
 	Tips: []string{`dws doc +export-submit --node DOC_ID --export-format markdown`},
 	Execute: func(rt *shortcut.RuntimeContext) error {
-		result, err := rt.CallMCPWriteData(productDoc, "submit_export_job", map[string]any{
-			"nodeId":       rt.Str("node"),
-			"exportFormat": rt.Str("export-format"),
-		})
+		result, err := submitExportJob(rt, "doc.export_submit")
 		if err != nil {
-			return docUnknownWriteError("doc.export_submit", "submit_export_job", rt.Str("node"), err)
+			return err
 		}
 		return rt.Output(docEnvelope("doc.export_submit", map[string]any{"nodeId": rt.Str("node"), "result": result}, map[string]any{"name": "submit_export_job", "status": "success"}))
 	},

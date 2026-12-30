@@ -34,6 +34,7 @@ import (
 type docCoverageCaller struct {
 	mu        sync.Mutex
 	failAt    int
+	callErr   error
 	calls     int
 	dryRun    bool
 	responses map[string][]map[string]any
@@ -55,6 +56,9 @@ func (f *docCoverageCaller) CallTool(_ context.Context, _, tool string, params m
 	defer f.mu.Unlock()
 	f.calls++
 	f.history = append(f.history, docCoverageCall{tool: tool, params: params})
+	if f.callErr != nil {
+		return nil, f.callErr
+	}
 	if f.failAt == f.calls {
 		return nil, errors.New("injected doc coverage failure")
 	}
@@ -1169,6 +1173,152 @@ func TestCrossPlatformCoverageDocVersionRevertPaginationAndVerification(t *testi
 	}
 	if versionEvidenceMatches(map[string]any{"version": 4}, 3, map[string]bool{"version": true}) {
 		t.Fatal("mismatched version evidence unexpectedly matched")
+	}
+}
+
+func TestCrossPlatformCoverageDocExportSubmission(t *testing.T) {
+	if got := classifyExportSubmission(errors.New("dial tcp connect: permission denied")); got.state != docFailureUnknown {
+		t.Fatalf("raw transport failure classified as denial: %+v", got)
+	}
+	// The runner may already have projected success=false or isError into an API error.
+	business := func(message, code string) error {
+		return apperrors.NewAPI(message, apperrors.WithReason("business_error"),
+			apperrors.WithServerDiag(apperrors.ServerDiagnostics{ServerErrorCode: code}))
+	}
+	for _, tc := range []struct {
+		name     string
+		response map[string]any
+		callErr  error
+		denial   string // empty means the submission outcome is unknown
+	}{
+		{"cross organization", map[string]any{"success": false, "errorMsg": "user not in the org"}, nil, "user not in the org"},
+		{"permission denied", map[string]any{"success": false, "message": "permission denied"}, nil, "permission denied"},
+		{"do not have permission", map[string]any{"success": false, "errorMsg": "You do not have permission to export this document"}, nil, "You do not have permission to export this document"},
+		{"contraction", map[string]any{"success": false, "errorMsg": "You don't have permission"}, nil, "You don't have permission"},
+		{"no permission", map[string]any{"success": false, "errorMsg": "No permission to export"}, nil, "No permission to export"},
+		{"server code", map[string]any{"errorCode": "forbidden.accessDenied", "errorMsg": "denied"}, nil, "denied"},
+		{"http status", map[string]any{"code": "403"}, nil, "权限"},
+		{"numeric status", map[string]any{"errorCode": 403}, nil, "权限"},
+		{"access denied", map[string]any{"error": map[string]any{"message": "Access denied"}}, nil, "Access denied"},
+		{"runner server code", nil, WithExportSubmissionResponse(business("denied", "forbidden.accessDenied"), map[string]any{"success": false, "errorCode": "forbidden.accessDenied", "errorMsg": "denied"}, false), "denied"},
+		{"unverified diagnostic code", nil, business("denied", "forbidden.accessDenied"), ""},
+		{"runner top-level denial", nil, WithExportSubmissionResponse(business("export failed", ""), map[string]any{"success": false, "errorMsg": "No permission to export"}, false), "No permission to export"},
+		{"runner conflicting status", nil, WithExportSubmissionResponse(business("denied", "PERMISSION_DENIED"), map[string]any{"success": false, "code": "PERMISSION_DENIED", "statusCode": 502}, false), ""},
+		{"runner echoed reason", nil, WithExportSubmissionResponse(apperrors.NewAPI("export failed", apperrors.WithReason("permission_denied")), map[string]any{"success": false, "errorMsg": "export failed"}, false), ""},
+		{"timeout response", map[string]any{"success": false, "errorMsg": "permission denied", "errorCategory": "TIMEOUT"}, nil, ""},
+		{"runner cross organization", nil, business("user not in the org", ""), "user not in the org"},
+		{"runner error envelope", nil, apperrors.NewAPI(`{"errorMsg":"Permission denied","data":"private text"}`, apperrors.WithReason("mcp_tool_error")), "Permission denied"},
+		{"http forbidden", nil, apperrors.NewAuth("HTTP 403", apperrors.WithReason("http_403")), "权限"},
+		{"unclassified failure", nil, errors.New("injected doc coverage failure"), ""},
+		{"local connection", nil, errors.New("dial tcp connect: permission denied"), ""},
+		{"local permission", nil, errors.New("open file: permission denied"), ""},
+		{"typed connection", nil, apperrors.NewAPI("dial tcp connect: permission denied", apperrors.WithReason("network_error")), ""},
+		{"upstream timeout", map[string]any{"success": false, "code": 500, "errorMsg": "permission denied check failed: upstream timeout"}, nil, ""},
+		{"upstream status", map[string]any{"success": false, "errorCode": "503", "errorMsg": "permission denied"}, nil, ""},
+		{"runner upstream status", nil, business("permission denied", "500"), ""},
+		{"conflicting status", map[string]any{"success": false, "code": "PERMISSION_DENIED", "statusCode": 502, "errorMsg": "denied"}, nil, ""},
+		{"timeout diagnostic", nil, apperrors.NewAPI("permission denied", apperrors.WithReason("business_error"), apperrors.WithServerDiag(apperrors.ServerDiagnostics{ErrorCategory: "TIMEOUT"})), ""},
+		{"runner timeout", nil, business("permission denied check timed out", ""), ""},
+		{"runner connection", nil, business("dial tcp connect: permission denied", ""), ""},
+		{"plain http error", nil, business("HTTP 502 permission denied", ""), ""},
+		{"typed http error", nil, apperrors.NewAPI("permission denied", apperrors.WithReason("http_502")), ""},
+		{"permission check", map[string]any{"success": false, "errorMsg": "permission check timed out"}, nil, ""},
+		{"echoed data", map[string]any{"success": false, "data": map[string]any{"message": "user not in the org"}}, nil, ""},
+		{"runner echoed data", nil, apperrors.NewAPI(`{"data":{"message":"user not in the org"}}`, apperrors.WithReason("mcp_tool_error")), ""},
+		{"incomplete server JSON", nil, business(`{"data":"permission denied"`, ""), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := &docCoverageCaller{callErr: tc.callErr, responses: map[string][]map[string]any{"submit_export_job": {tc.response}}}
+			err := runDocCoverage(t, Export, caller, "--node", "other-org-doc", "--export-format", "markdown", "--output", "./out.md")
+			var typed *apperrors.Error
+			if !errors.As(err, &typed) || caller.calls != 1 || caller.history[0].tool != "submit_export_job" {
+				t.Fatalf("expected one submission, got %v, calls=%v", err, caller.history)
+			}
+			t.Logf("exit=%d category=%s reason=%s message=%s actions=%v", typed.ExitCode(), typed.Category, typed.Reason, typed.Message, typed.Actions)
+			if tc.denial == "" {
+				if typed.ExitCode() != apperrors.ExitCodeAPI || typed.Reason != "doc_write_commit_unknown" ||
+					typed.Details["status"] != "unknown" || typed.ExecutionStarted == nil || !*typed.ExecutionStarted || !typed.RetryableSet || typed.Retryable {
+					t.Fatalf("ambiguous submission must not be retried or treated as denial: %v", err)
+				}
+				return
+			}
+			if typed.ExitCode() != apperrors.ExitCodeAuth || typed.Category != apperrors.CategoryAuth || typed.Reason != "permission_denied" ||
+				typed.Operation != "doc.export" || typed.FailureStage != "submit_export_job" || typed.Details["status"] != "failed" ||
+				typed.ExecutionStarted == nil || *typed.ExecutionStarted || !typed.RetryableSet || typed.Retryable {
+				t.Fatalf("expected terminal permission denial, got %+v", *typed)
+			}
+			var human bytes.Buffer
+			if err := apperrors.PrintHuman(&human, err); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(human.String(), tc.denial) || strings.Contains(human.String(), "写入") || strings.Contains(human.String(), "private text") {
+				t.Fatalf("misleading export guidance: %s", human.String())
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageDocExportSubmissionEvidence(t *testing.T) {
+	tooDeep := strings.Repeat(`{"result":`, 9) + `{"success":false,"errorMsg":"permission denied"}` + strings.Repeat("}", 9)
+	for _, tc := range []struct {
+		name, body string
+		category   apperrors.Category
+		reason     string
+		retryable  bool
+	}{
+		{"validation", `{"success":false,"errorMsg":"invalid format","error":{"type":"validation","reason":"invalid_input"}}`, apperrors.CategoryValidation, "invalid_input", false},
+		{"wrapped auth", `{"result":{"content":[{"success":false,"error":{"type":"auth","reason":"login_required"}}]}}`, apperrors.CategoryAuth, "login_required", false},
+		{"retryable rate limit", `{"success":false,"error":{"type":"rate_limit","reason":"rate_limited","executionStarted":false,"retryable":true}}`, apperrors.CategoryAPI, "rate_limited", true},
+		{"quota", `{"success":false,"errorDetail":{"type":"quota","execution_started":false}}`, apperrors.CategoryAPI, "quota", false},
+		{"no execution evidence", `{"success":false,"error":{"type":"quota","retryable":true}}`, apperrors.CategoryAPI, "doc_write_commit_unknown", false},
+		{"top-level execution", `{"success":false,"executionStarted":false,"reason":"export_conflict","retryable":true}`, apperrors.CategoryAPI, "export_conflict", true},
+		{"nested retry priority", `{"success":false,"retryable":true,"error":{"type":"quota","executionStarted":false,"serverRetryable":false}}`, apperrors.CategoryAPI, "quota", false},
+		{"echoed execution", `{"success":false,"data":{"errorDetail":{"type":"validation","executionStarted":false}}}`, apperrors.CategoryAPI, "doc_write_commit_unknown", false},
+		{"started auth", `{"success":false,"error":{"type":"auth","executionStarted":true}}`, apperrors.CategoryAPI, "doc_write_commit_unknown", false},
+		{"outer status", `{"status":502,"result":{"success":false,"error":{"type":"auth"}}}`, apperrors.CategoryAPI, "doc_write_commit_unknown", false},
+		{"inner status", `{"content":[{"success":false,"error":{"type":"validation","http_status_code":503}}]}`, apperrors.CategoryAPI, "doc_write_commit_unknown", false},
+		{"missing failure flag", `{"result":{"errorMsg":"permission denied"}}`, apperrors.CategoryAPI, "doc_write_commit_unknown", false},
+		{"sibling failures", `{"content":[{"success":false,"errorMsg":"permission denied"},{"success":false,"statusCode":502}]}`, apperrors.CategoryAPI, "doc_write_commit_unknown", false},
+		{"multiple details", `{"success":false,"error":{"type":"validation"},"errorDetail":{"type":"auth"}}`, apperrors.CategoryAPI, "doc_write_commit_unknown", false},
+		{"reserved reason", `{"success":false,"error":{"type":"validation","reason":"confirmation_required"}}`, apperrors.CategoryAPI, "doc_write_commit_unknown", false},
+		{"depth limit", tooDeep, apperrors.CategoryAPI, "doc_write_commit_unknown", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var body map[string]any
+			if err := json.Unmarshal([]byte(tc.body), &body); err != nil {
+				t.Fatal(err)
+			}
+			upstream := apperrors.NewAPI("export failed", apperrors.WithReason("business_error"))
+			caller := &docCoverageCaller{callErr: WithExportSubmissionResponse(upstream, body, false)}
+			err := runDocCoverage(t, ExportSubmit, caller, "--node", "n", "--export-format", "markdown")
+			var failure *apperrors.Error
+			started := tc.reason == "doc_write_commit_unknown"
+			if caller.calls != 1 || !errors.As(err, &failure) || !errors.Is(err, upstream) || failure.Operation != "doc.export_submit" || failure.Category != tc.category || failure.Reason != tc.reason || failure.ExecutionStarted == nil || *failure.ExecutionStarted != started || !failure.RetryableSet || failure.Retryable != tc.retryable {
+				t.Fatalf("calls=%d error=%+v", caller.calls, failure)
+			}
+		})
+	}
+}
+
+func TestCrossPlatformCoverageDocExportSubmissionAuthentication(t *testing.T) {
+	for _, reason := range []string{"not_authenticated", "http_401"} {
+		upstream := apperrors.NewAuth("login required", apperrors.WithReason(reason))
+		caller := &docCoverageCaller{callErr: upstream}
+		err := runDocCoverage(t, ExportSubmit, caller, "--node", "n")
+		var failure *apperrors.Error
+		if !errors.As(err, &failure) || !errors.Is(err, upstream) || failure.Category != apperrors.CategoryAuth ||
+			failure.Reason != reason || failure.ExecutionStarted == nil || *failure.ExecutionStarted {
+			t.Fatalf("lost authentication failure %q: %+v", reason, failure)
+		}
+	}
+}
+
+func TestCrossPlatformCoverageDocExportSubmissionOtherWrite(t *testing.T) {
+	validation := apperrors.NewValidation("invalid name", apperrors.WithReason("invalid_input"), apperrors.WithExecutionStarted(false))
+	caller := &docCoverageCaller{callErr: validation}
+	err := runDocCoverage(t, Create, caller, "--name", "n", "--content", "body")
+	if caller.calls != 1 || caller.history[0].tool != "create_document" || !errors.Is(err, validation) {
+		t.Fatalf("unexpected create failure: calls=%v err=%v", caller.history, err)
 	}
 }
 
