@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Behavior checks for the legacy AITable import compatibility wrapper."""
+"""Behavior checks for the AITable import scripts."""
 
 from __future__ import annotations
 
 import importlib.util
+import json
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -98,6 +101,48 @@ class AITableImportViaTaskTest(unittest.TestCase):
         command = execvp.call_args.args[1]
         self.assertEqual(command[0], execvp.call_args.args[0])
         self.assertEqual(["dws", "aitable", "+import-file"], command[:3])
+
+
+class AITableImportRecordsTest(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location(
+            "import_records", MULTI_SCRIPT.with_name("import_records.py")
+        )
+        self.script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.script)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        workspace = mock.patch.dict(os.environ, OPENCLAW_WORKSPACE=tmp.name)
+        workspace.start()
+        self.addCleanup(workspace.stop)
+        self.script.run_dws = mock.Mock(return_value={"success": True})
+
+    def sent_records(self):
+        self.script.run_dws.assert_called_once()
+        args = self.script.run_dws.call_args.args[0]
+        return json.loads(args[args.index("--records") + 1])
+
+    def test_json_preserves_cell_values_in_both_input_shapes(self):
+        cells = {"code": "000123", "label": "false", "text": "  A  ",
+                 "number": 42, "checked": False, "empty": "", "missing": None}
+        path = self.root / "records.json"
+        path.write_text(json.dumps([{"cells": cells}, cells]), encoding="utf-8")
+        self.assertTrue(self.script.import_from_json("base", "table", str(path)))
+        self.assertEqual(self.sent_records(), [{"cells": cells}, {"cells": cells}])
+
+    def test_json_rejects_empty_record_before_sending_any_batch(self):
+        path = self.root / "records.json"
+        path.write_text('[{"code":"000123"},{"cells":{}}]', encoding="utf-8")
+        self.assertFalse(self.script.import_from_json("base", "table", str(path), 1))
+        self.script.run_dws.assert_not_called()
+
+    def test_csv_still_infers_numbers_and_booleans(self):
+        path = self.root / "records.csv"
+        path.write_text("code,label,text,empty\n000123,false,  A  ,\n", encoding="utf-8")
+        self.assertTrue(self.script.import_from_csv("base", "table", str(path)))
+        self.assertEqual(self.sent_records(), [{"cells": {"code": 123, "label": False, "text": "A"}}])
+
 
 if __name__ == "__main__":
     unittest.main()
