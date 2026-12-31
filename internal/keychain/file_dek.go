@@ -18,6 +18,7 @@ package keychain
 import (
 	"crypto/cipher"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -91,4 +92,31 @@ func fileDEKReadOnly(service string) ([]byte, error) {
 
 func fileDEKCiphertextMismatchError() error {
 	return fmt.Errorf("%w: file-DEK cannot decrypt existing entry", ErrCiphertextKeyMismatch)
+}
+
+// CheckStorageWritable probes the encrypted file write path without loading
+// the DEK or taking locks. Both macOS DEK modes store ciphertext here.
+func CheckStorageWritable(service string) (err error) {
+	dir := StorageDir(service)
+	if err = keychainMkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	path := filepath.Join(dir, ".refresh-"+uuid.NewString()+".tmp")
+	defer func() {
+		if err == nil {
+			return
+		}
+		if cleanupErr := keychainRemove(path); cleanupErr != nil && !os.IsNotExist(cleanupErr) {
+			err = errors.Join(err, cleanupErr)
+		}
+	}()
+	if err = keychainWriteFile(path, []byte{0}, 0600); err != nil {
+		return err
+	}
+	target := path + ".probe"
+	if err = keychainRename(path, target); err != nil {
+		return err
+	}
+	path = target
+	return keychainRemove(path)
 }
