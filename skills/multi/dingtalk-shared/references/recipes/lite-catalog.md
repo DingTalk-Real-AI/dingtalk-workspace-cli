@@ -183,7 +183,7 @@ dws minutes upload cancel --session-id <sid> --format json
 | 案例 5 | 查某人说了什么不引导替换 | 推断发言人 → **用户确认** → 结构化总结 → 引导 `speaker replace` |
 | 案例 6 | 通讯录+部门+转写三路印证 | Step 3 画像 + Step 4 `aisearch person` 并发 → 置信度 ≥70% → 确认 → 替换 |
 | 案例 7 | grep 花名误判未参会 | **禁止**在转写文本里 grep 人名判参会；**必须**调 `aisearch person` |
-| 案例 8 | 听记类 query 不走 dws | **禁止**用 session_search/browser_use/activity:search 替代 dws；模糊请求先 `list mine` |
+| 案例 8 | 听记类 query 不走 dws | **禁止**用 session_search、网页自动化工具或 activity:search 替代 dws；模糊请求先 `list mine` |
 | 案例 9 | 按标签筛选听记 | `tag list` → 按名称匹配 tagId → `tag query --tag-id <tagId>`；**禁止**编造 tagId |
 
 ### 听记取数深度约束（0609 点踩 case 提炼）
