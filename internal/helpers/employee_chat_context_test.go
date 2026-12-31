@@ -14,7 +14,7 @@ import (
 )
 
 func TestCrossPlatformCoverageEmployeeChatContext(t *testing.T) {
-	for _, scenario := range []string{"reply", "operator", "no-context", "bad-json", "unknown-field", "extra-json", "oversize", "missing-id", "missing-stdin", "missing-wait", "missing-key", "missing-profile", "load-error", "wrong-profile", "wrong-agent", "wrong-channel", "stale", "unbound", "stopped", "wrong-operator", "missing-message", "unsupported"} {
+	for _, scenario := range []string{"reply", "operator", "no-context", "bad-json", "unknown-field", "extra-json", "oversize", "missing-id", "missing-stdin", "missing-wait", "missing-key", "missing-profile", "load-error", "wrong-profile", "wrong-agent", "wrong-channel", "stale", "unbound", "stopped", "wrong-operator", "missing-message", "unsupported", "proactive-listed", "proactive-unlisted", "proactive-stale-config", "proactive-dsh"} {
 		t.Run(scenario, func(t *testing.T) {
 			old := auth.RuntimeProfile()
 			auth.SetRuntimeProfile("corp:employee")
@@ -69,13 +69,28 @@ func TestCrossPlatformCoverageEmployeeChatContext(t *testing.T) {
 			case "unsupported":
 				op = "other"
 			}
+			if strings.HasPrefix(scenario, "proactive-") {
+				op, target = "proactive-private", "colleague"
+				if scenario != "proactive-dsh" {
+					b.Channel = "codex"
+					raw = strings.ReplaceAll(raw, "dsh", "codex")
+				}
+				cfg := digitalEmployeeAdapterConfig{Binding: b, ProactiveRecipients: []string{"colleague"}}
+				if scenario == "proactive-unlisted" {
+					target = "other"
+				}
+				if scenario == "proactive-stale-config" {
+					cfg.Binding.BindingRevision--
+				}
+				testseam.Swap(t, &loadEmployeeProactiveConfig, func(string) (digitalEmployeeAdapterConfig, error) { return cfg, nil })
+			}
 			testseam.Swap(t, &deapChannelLoadBinding, func(string, string) (digitalEmployeeBinding, error) { return b, loadErr })
 			cmd := &cobra.Command{}
 			cmd.Flags().String("employee-context", raw, "")
 			cmd.Flags().Bool("body-stdin", body, "")
 			cmd.Flags().Bool("wait-delivery", wait, "")
 			err := ValidateEmployeeChatContext(cmd, op, "conversation", ref, target, key)
-			wantOK := scenario == "reply" || scenario == "operator" || scenario == "no-context"
+			wantOK := scenario == "reply" || scenario == "operator" || scenario == "no-context" || scenario == "proactive-listed"
 			if (err == nil) != wantOK {
 				t.Fatalf("err=%v", err)
 			}
