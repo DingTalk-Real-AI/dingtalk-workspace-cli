@@ -919,13 +919,8 @@ var ConversationClearMessages = shortcut.Shortcut{
 	Flags: []shortcut.Flag{
 		{Name: "conversation-id", Type: shortcut.FlagString, Desc: "会话 openConversationId", Required: true},
 	},
-	Tips: []string{`dws chat +conversation-clear-messages --conversation-id <openConversationId>`},
-	Execute: func(rt *shortcut.RuntimeContext) error {
-		return rt.CallMCP("clear_conversation_messages", map[string]any{
-			"openConversationId": rt.Str("conversation-id"),
-			"cid":                rt.Str("conversation-id"),
-		})
-	},
+	Tips:    []string{`dws chat +conversation-clear-messages --conversation-id <openConversationId>`},
+	Execute: executeConversationClearMessages,
 }
 
 // ConversationMarkRead marks a message read (mark_message_read, im).
