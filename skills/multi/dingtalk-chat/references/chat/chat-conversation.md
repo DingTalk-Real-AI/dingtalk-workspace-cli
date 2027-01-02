@@ -95,6 +95,10 @@ dws chat +conversation-mark-read --conversation-id <openConversationId> --messag
 dws chat +conversation-clear-messages --conversation-id <openConversationId>
 ```
 
+对已经清空的会话重复执行 `+conversation-clear-messages` 时，命令会在上游返回
+`user is not in conversation` 后回读该会话的消息列表；只有完整结果确认 0 条消息时才按幂等成功处理，
+输出 `success: true` 与 `alreadyEmpty: true`。其他错误或无法证明为空的读回结果仍返回原错误。
+
 原子 `set-top`、`mute`、`hide`、`mark-unread`、`mark-read`、`clear-red-point`、
 `clear-all-red-point`、`clear-messages` 保持可执行，但只在需要对应 Shortcut 未公开的底层参数、
 原始响应或不同执行语义时使用，不作为普通会话状态请求的候选入口。
